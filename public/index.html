@@ -758,7 +758,7 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
             </div>
             <div>
               <div class="card"><div class="card-hdr"><span class="card-title">Seats &amp; Acting Chair</span></div><div class="card-body" style="padding:0;overflow-x:auto;">
-                <table class="data-table"><thead><tr><th id="seat-th">Seat</th><th>Member</th><th>Chair</th><th>Box</th><th></th></tr></thead><tbody id="seats-tbody"></tbody></table>
+                <table class="data-table"><thead><tr><th id="seat-th">Seat</th><th>Member</th><th>Chair</th><th>Box</th></tr></thead><tbody id="seats-tbody"></tbody></table>
               </div>
               <div style="padding:10px 16px;font-size:11px;color:var(--c-gray);">The President presides unless you pick another seat as acting chair. The acting chair gets the President Controls tab and a chair box can start motions and votes. The choice resets when the meeting is archived.</div></div>
             </div>
@@ -1753,7 +1753,7 @@ function renderVoteCard() {
   } else {
     voteActEl.innerHTML=`<button class="btn btn-red" onclick="dispatch('CLOSE_VOTING')">Close Vote & Record</button>`;
   }
-  voteActEl.innerHTML+=`<button class="btn btn-outline btn-sm" style="margin-left:auto;" onclick="clearMotionAndVotes()" title="Once the result is written down, wipe the motion, second and votes for the next motion">🧹 Clear motion &amp; votes</button>`;
+  voteActEl.innerHTML+=`<button class="btn btn-sm" style="margin-left:auto;background:transparent;color:#f3d9a0;border:1px solid rgba(243,217,160,.55);" onclick="clearMotionAndVotes()" title="Once the result is written down, wipe the motion, second and votes for the next motion">🧹 Clear motion &amp; votes</button>`;
 }
 
 function renderFloorAgenda() {
@@ -2604,9 +2604,8 @@ function renderSeatsAdmin() {
       <td style="font-weight:700;">${seat}</td>
       <td><select class="field" style="padding:4px 6px;font-size:12px;" onchange="assignSeat(${seat},this.value)">${opts}</select></td>
       <td>${act === seat ? '<span class="tag t-mem">👑 acting</span>' : (holder ? `<button class="btn btn-outline btn-sm" onclick="setActingChair(${seat})">Make chair</button>` : '')}</td>
-      <td style="font-size:12px;">${dot}</td>
-      <td><button class="btn btn-ghost btn-sm" onclick="openDeviceWizard('voter',${seat})">Set up box</button></td></tr>`;
-  }).join('') + (act ? `<tr><td colspan="5"><button class="btn btn-outline btn-sm" onclick="setActingChair('')">Return chair to the President</button></td></tr>` : '');
+      <td style="font-size:12px;white-space:nowrap;">${dot}<br><a href="#" style="font-size:11px;color:var(--c-accent);" onclick="openDeviceWizard('voter',${seat});return false;">Set up box</a></td></tr>`;
+  }).join('') + (act ? `<tr><td colspan="4"><button class="btn btn-outline btn-sm" onclick="setActingChair('')">Return chair to the President</button></td></tr>` : '');
   renderDevStatus();
 }
 async function assignSeat(seat, userId) {
