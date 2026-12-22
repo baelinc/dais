@@ -1,0 +1,28 @@
+# council-tv.service
+#
+# This file is generated automatically by setup.sh — you do not need
+# to edit it manually. The correct paths and username are filled in
+# by the setup script when it runs.
+#
+# To reinstall:  sudo ./setup.sh
+# To check status:  sudo systemctl status council-tv
+# To view logs:  sudo journalctl -u council-tv -n 50
+
+[Unit]
+Description=City Council Meeting System — TV Kiosk
+After=graphical.target network.target
+Wants=graphical.target
+
+[Service]
+Type=simple
+User=COUNCIL_USER
+WorkingDirectory=COUNCIL_DIR
+ExecStart=/bin/bash COUNCIL_DIR/tv-kiosk.sh
+Restart=on-failure
+RestartSec=5
+ExecStartPre=/bin/sleep 5
+Environment=DISPLAY=:0
+Environment=PORT=3000
+
+[Install]
+WantedBy=graphical.target
