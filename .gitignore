@@ -1,0 +1,9 @@
+# Live data: members, meetings, radio key. Never commit.
+council_data.json
+council_data_backup_*.json
+node_modules/
+*.zip
+.DS_Store
+# Built firmware (attach to a GitHub Release instead)
+public/firmware/*.bin
+public/firmware/manifest.json

@@ -1,0 +1,20 @@
+name: check
+on: [push, pull_request]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Syntax-check server, PDF writer and bridge
+        run: |
+          node --check server.js
+          node --check pdf.js
+          node --check espnow-bridge.js
+      - name: Syntax-check the web page script
+        run: |
+          node -e "const s=require('fs').readFileSync('public/index.html','utf8');const m=[...s.matchAll(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/g)].map(x=>x[1]).sort((a,b)=>b.length-a.length)[0];require('fs').writeFileSync('/tmp/page.js',m)"
+          node --check /tmp/page.js
+      - name: Shell scripts
+        run: bash -n build-firmware.sh update.sh install-espnow.sh setup.sh start.sh
