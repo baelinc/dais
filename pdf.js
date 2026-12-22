@@ -140,7 +140,7 @@ class Doc {
 // ── Meeting report ───────────────────────────────────────────────────────────
 const fmtSec = s => { if (!s || s <= 0) return '0:00'; const m = Math.floor(s / 60), x = Math.round(s % 60); return m + ':' + (x < 10 ? '0' : '') + x; };
 const voteWord = v => v === 'yes' ? 'FOR' : v === 'no' ? 'AGAINST' : v === 'abstain' ? 'ABSTAIN' : 'No vote';
-const roleWord = r => r === 'president' ? 'Council President' : r === 'secretary' ? 'Council Secretary' : 'Council Member';
+const roleWord = r => r === 'president' ? 'President / Chair' : r === 'secretary' ? 'Secretary' : 'Member';
 const statusWord = s => s === 'done' ? 'Completed' : s === 'failed' ? 'Failed' : s === 'deferred' ? 'Deferred' : s === 'active' ? 'In progress' : (s ? s[0].toUpperCase() + s.slice(1) : 'Pending');
 const typeWord = t => t === 'action' ? 'Action item (vote required)' : t === 'public' ? 'Public comment period' : 'Procedural';
 
@@ -148,26 +148,30 @@ function tally(v) { return v.yes + ' For, ' + v.no + ' Against, ' + v.abs + ' Ab
 
 function buildMeetingPdf(rec, STATE) {
   const label = (rec.seatLabel || (STATE.settings && STATE.settings.seatLabel) || 'District');
-  const org = (STATE.settings && (STATE.settings.orgName || STATE.settings.cityName || STATE.settings.councilName)) || '';
+  const org = (STATE.org && STATE.org.name) || '';
   const d = new Doc({ title: (rec.title || 'Meeting') + ' - Minutes and Voting Record',
-    footerLeft: 'Dais  |  ' + (org ? org + '  |  ' : '') + (rec.title || '') + '  |  Generated ' + new Date().toLocaleString('en-US') });
-  const users = rec.users || STATE.users || [];
-  const voters = users.filter(u => u.role === 'member' || u.role === 'president');
+    footerLeft: 'Dais  |  ' + (org ? org + '  |  ' : '') + (rec.boardName ? rec.boardName + '  |  ' : '') + (rec.title || '') + '  |  Generated ' + new Date().toLocaleString('en-US') });
+  // new records carry a per-board member list; older ones only have the user list with a district number
+  const roster = (rec.members && rec.members.length ? rec.members : (rec.users || STATE.users || []).map(u => ({ id: u.id, name: u.name, role: u.role, seat: u.district || null, active: u.active })))
+    .filter(u => u.active !== false);
+  const users = roster;
+  const voters = roster.filter(u => u.role === 'member' || u.role === 'president').map(u => ({ id: u.id, name: u.name, role: u.role, district: u.seat }));
 
-  if (org) d.para(org, { size: 10, gray: 0.35 });
+  if (org) d.para(org + (rec.boardName ? '  -  ' + rec.boardName : ''), { size: 10, gray: 0.35 });
   d.para(rec.live ? 'MEETING VOTING RECORD (IN PROGRESS)' : 'OFFICIAL MINUTES AND VOTING RECORD', { size: 9, bold: true, gray: 0.35, after: 2 });
   d.para(rec.title || 'Council Meeting', { size: 20, bold: true, lead: 25, after: 2 });
   d.para('Date: ' + (rec.date || '') + (rec.time ? '    Time: ' + rec.time : '') + '\nLocation: ' + (rec.location || 'Council Chambers'), { size: 10, lead: 14 });
+  if (rec.rule) d.para('Vote needed to pass: ' + rec.rule, { size: 10, lead: 14 });
   if (rec.presidedBy) d.para('Presiding: ' + rec.presidedBy + (rec.actingChair ? ' (acting chair)' : ''), { size: 10, lead: 14 });
   if (rec.archivedAt) d.para('Prepared: ' + rec.archivedAt, { size: 9, gray: 0.4 });
   d.rule(0.3, 1);
 
   // members present
-  const council = users.filter(u => ['president', 'secretary', 'member'].includes(u.role) && u.active !== false);
+  const council = users.filter(u => ['president', 'secretary', 'member'].includes(u.role));
   if (council.length) {
     d.heading('Members');
     d.table([{ w: 70 }, { w: 200 }, { w: 242 }], [label, 'Name', 'Role'],
-      council.sort((a, b) => (a.district || 999) - (b.district || 999)).map(u => [u.district ? String(u.district) : '-', u.name, roleWord(u.role)]));
+      council.sort((a, b) => (a.seat || 999) - (b.seat || 999)).map(u => [u.seat ? String(u.seat) : '-', u.name, roleWord(u.role)]));
   }
 
   // summary
@@ -226,6 +230,7 @@ function buildMeetingPdf(rec, STATE) {
         d.ensure(60);
         d.para(title, { size: 10.5, bold: true, keep: 3 });
         d.para('Motion made by: ' + (r.motionBy || '-') + '      Seconded by: ' + (r.secondBy || '(none)'), { size: 10, keep: 2 });
+        if (r.rule && r.outcome !== 'cleared') d.para('Needed to pass: ' + r.rule, { size: 9, gray: 0.35 });
         if (r.presidedBy) d.para('Presiding: ' + r.presidedBy + (r.actingChair ? ' (acting chair)' : ''), { size: 9, gray: 0.35 });
         if (r.kind === 'deferral' && (r.deferredTo || r.deferMemo)) d.para('Deferred to: ' + (r.deferredTo || '-') + (r.deferMemo ? '     Reason: ' + r.deferMemo : ''), { size: 10 });
         if (r.outcome === 'cleared') {

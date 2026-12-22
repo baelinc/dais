@@ -32,20 +32,22 @@ const DEFAULT_STATE = {
     extTime: 120,
     maxDonationTime: 900,
     maxTotalWithDonation: 1200,
-    seatCount:            5,          // number of voting seats on this council/board (1-99)
-    seatLabel:            "District", // what a seat is called here: District, Seat, Ward, Position...
-    chairCanMove:         false,      // may the chair (president / acting chair) make or second motions?
     espnowChannel:        1,          // radio channel for the voting boxes (1-13)
     espnowKey:            "",         // shared phrase for the voting boxes (generated on first run)
   },
+  // A board is any body that holds meetings: City Council, Land Use, Board of Zoning Appeals...
+  // Each has its own number of seats, its own members and its own rule for what makes a motion pass.
+  boards: [
+    {id:1, name:"City Council", seatCount:5, seatLabel:"District", chairCanMove:false, rule:{mode:"simple"}},
+  ],
   users: [
-    {id:1, name:"Margaret Chen",  role:"president", avatar:"MC", district:5,    active:true},
-    {id:2, name:"David Okafor",   role:"secretary", avatar:"DO", district:null, active:true},
-    {id:3, name:"Sarah Kowalski", role:"member",    avatar:"SK", district:1,    active:true},
-    {id:4, name:"James Rivera",   role:"member",    avatar:"JR", district:2,    active:true},
-    {id:5, name:"Patricia Webb",  role:"member",    avatar:"PW", district:3,    active:true},
-    {id:6, name:"Thomas Nguyen",  role:"member",    avatar:"TN", district:4,    active:true},
-    {id:7, name:"System Admin",   role:"admin",     avatar:"SA", district:null, active:true},
+    {id:1, name:"Margaret Chen",  role:"president", avatar:"MC", active:true, memberships:[{boardId:1, seat:5, role:"president"}]},
+    {id:2, name:"David Okafor",   role:"secretary", avatar:"DO", active:true, memberships:[]},
+    {id:3, name:"Sarah Kowalski", role:"member",    avatar:"SK", active:true, memberships:[{boardId:1, seat:1, role:"member"}]},
+    {id:4, name:"James Rivera",   role:"member",    avatar:"JR", active:true, memberships:[{boardId:1, seat:2, role:"member"}]},
+    {id:5, name:"Patricia Webb",  role:"member",    avatar:"PW", active:true, memberships:[{boardId:1, seat:3, role:"member"}]},
+    {id:6, name:"Thomas Nguyen",  role:"member",    avatar:"TN", active:true, memberships:[{boardId:1, seat:4, role:"member"}]},
+    {id:7, name:"System Admin",   role:"admin",     avatar:"SA", active:true, memberships:[]},
   ],
   rolePerms: {
     admin:     {dashboard:true, meetings:true, floor:true, comment:true, president:false, member:false, archive:true,  admin:true},
@@ -55,7 +57,7 @@ const DEFAULT_STATE = {
   },
   meetings: [
     {
-      id:1,
+      id:1, boardId:1,
       title:"Regular Council Meeting — March 7, 2026",
       date:"2026-03-07", time:"18:00",
       location:"Council Chambers",
@@ -100,11 +102,34 @@ const DEFAULT_STATE = {
 // ─────────────────────────────────────────────
 // PERSISTENCE
 // ─────────────────────────────────────────────
+// Older data files (one council, seats stored on each user) become a single "City Council" board.
+function migrateBoards(st) {
+  st.settings = st.settings || {};
+  if (!Array.isArray(st.boards) || !st.boards.length) {
+    const n = parseInt(st.settings.seatCount);
+    st.boards = [{ id: 1, name: 'City Council', seatCount: n >= 1 && n <= 99 ? n : 5,
+      seatLabel: String(st.settings.seatLabel || 'District').slice(0, 20),
+      chairCanMove: !!st.settings.chairCanMove, rule: { mode: 'simple' } }];
+  }
+  const first = st.boards[0].id;
+  (st.users || []).forEach(u => {
+    if (!Array.isArray(u.memberships)) {
+      u.memberships = [];
+      if (u.role === 'member' || u.role === 'president') u.memberships.push({ boardId: first, seat: u.district || null, role: u.role });
+    }
+    delete u.district;
+  });
+  (st.meetings || []).forEach(m => { if (!m.boardId) m.boardId = first; });
+  (st.archive || []).forEach(a => { if (!a.boardId) { a.boardId = first; a.boardName = st.boards[0].name; } });
+  ['seatCount', 'seatLabel', 'chairCanMove'].forEach(k => { delete st.settings[k]; });
+  return st;
+}
+
 function loadState() {
   try {
     if (fs.existsSync(DATA_FILE)) {
       const raw = fs.readFileSync(DATA_FILE, 'utf8');
-      const saved = JSON.parse(raw);
+      const saved = migrateBoards(JSON.parse(raw));
       // Deep merge to pick up any new default keys
       return deepMerge(JSON.parse(JSON.stringify(DEFAULT_STATE)), saved);
     }
@@ -377,18 +402,21 @@ async function handleAPI(req, res, pathname, url) {
     const ses = STATE.session, item = currentItem();
     const chair = chairUser();
     const seats = [];
-    for (let n = 1; n <= seatCount(); n++) {
-      const u = seatUser(n);
+    const board = activeBoard();
+    for (let n = 1; n <= maxSeats(); n++) {            // every box that could exist on any board; seats beyond this board's size are simply empty
+      const u = board && n <= board.seatCount ? seatUser(n) : null;
       seats.push({
-        seat: n, userId: u ? u.id : null, name: u ? u.name : null, role: u ? u.role : null,
+        seat: n, userId: u ? u.id : null, name: u ? u.name : null, role: u ? activeMembership(u).role : null,
         vote: u ? (ses.votes[u.id] || null) : null,
         chair: !!(u && chair && chair.id === u.id),
         mover: !!(u && ses.motion.madeBy && ses.motion.madeBy.id === u.id),
       });
     }
     return json(res, {
-      ok: true, seatCount: seatCount(), seatLabel: STATE.settings.seatLabel || 'District',
-      actingChairSeat: ses.actingChairSeat || null, chairCanMove: !!STATE.settings.chairCanMove,
+      ok: true, seatCount: maxSeats(), boardSeatCount: board ? board.seatCount : 0,
+      boardId: board ? board.id : null, boardName: board ? board.name : null, rule: board ? ruleText(board) : null,
+      seatLabel: board ? board.seatLabel || 'District' : 'Seat',
+      actingChairSeat: ses.actingChairSeat || null, chairCanMove: boardChairCanMove(),
       phase: ses.phase, votingOpen: !!ses.votingOpen, deferralMode: !!ses.deferralMode,
       hasMotion: !!ses.motion.madeBy, hasSecond: !!ses.motion.secondBy,
       item: item ? { id: item.id, type: item.type, status: item.status, title: item.title } : null,
@@ -417,7 +445,7 @@ async function handleAPI(req, res, pathname, url) {
     let firmware = null;
     try { firmware = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'firmware', 'manifest.json'), 'utf8')); } catch (e) {}
     const seats = [];
-    for (let n = 1; n <= seatCount(); n++) {
+    for (let n = 1; n <= maxSeats(); n++) {
       const d = DEVICES.seats[n];
       seats.push({ seat: n, online: !!(d && d.online && now - d.at < 15000), lastSeen: d ? d.at : null });
     }
@@ -426,7 +454,7 @@ async function handleAPI(req, res, pathname, url) {
       bridgeOnline: !!(DEVICES.bridgeAt && now - DEVICES.bridgeAt < 8000),
       masterOnline: !!(DEVICES.master && now - DEVICES.master.at < 8000),
       master: DEVICES.master ? DEVICES.master.info : null,
-      seatCount: seatCount(), seatLabel: STATE.settings.seatLabel || 'District',
+      seatCount: maxSeats(), boards: STATE.boards.map(b => ({ id: b.id, name: b.name, seatCount: b.seatCount, seatLabel: b.seatLabel })),
       channel: STATE.settings.espnowChannel, key: STATE.settings.espnowKey,
       firmware, seats,
     });
@@ -444,9 +472,11 @@ async function handleAPI(req, res, pathname, url) {
       } else {
         const mid = pdfMatch[2] ? parseInt(pdfMatch[2]) : STATE.session.activeMeetingId;
         const m = STATE.meetings.find(x => x.id === mid);
-        if (m) rec = Object.assign({}, m, { speakers: STATE.speakers, users: STATE.users,
-          seatCount: seatCount(), seatLabel: STATE.settings.seatLabel || 'District',
-          presidedBy: chairUser() ? chairUser().name : null, live: true });
+        if (m) {
+          const isActive = m.id === STATE.session.activeMeetingId;
+          rec = Object.assign({}, m, boardRecordInfo(boardById(m.boardId) || STATE.boards[0]), { speakers: isActive ? STATE.speakers : (m.speakers || []),
+            users: STATE.users, presidedBy: isActive && chairUser() ? chairUser().name : null, actingChair: isActive && !!STATE.session.actingChairSeat, live: true });
+        }
       }
       if (!rec) return json(res, { ok:false, error: 'Meeting not found' }, 404);
       const buf = pdfLib.buildMeetingPdf(rec, STATE);
@@ -467,7 +497,7 @@ async function handleAPI(req, res, pathname, url) {
     const user = distNum >= 1 && distNum <= seatCount() ? seatUser(distNum) : null;
     if (!user) return json(res, {ok:false, error:'No active member for district '+distNum}, 404);
     return json(res, {
-      ok:true, district:distNum, userId:user.id, name:user.name, role:user.role,
+      ok:true, district:distNum, userId:user.id, name:user.name, role:activeMembership(user).role, board:(activeBoard()||{}).name,
       chair: !!(chairUser() && chairUser().id === user.id),
       phase:STATE.session.phase, votingOpen:STATE.session.votingOpen,
       myVote:STATE.session.votes[user.id]||null,
@@ -512,23 +542,95 @@ function currentItem() {
   return m ? (m.agenda.find(a => a.id === STATE.session.currentAgendaItemId) || null) : null;
 }
 
-// ── seats, chair, vote history ───────────────────────────────────────────
-function seatCount() {
-  const n = parseInt(STATE.settings.seatCount);
-  return Number.isInteger(n) && n >= 1 && n <= 99 ? n : 5;
-}
-const isVoter = u => u.active !== false && (u.role === 'member' || u.role === 'president');
+// ── boards, seats, chair, vote history ───────────────────────────────────
+// "Active board" = the board that owns the meeting being run right now.
+const boardById = id => STATE.boards.find(b => b.id === id) || null;
+function activeMeeting() { return STATE.meetings.find(m => m.id === STATE.session.activeMeetingId) || null; }
+function activeBoard() { const m = activeMeeting(); return m ? (boardById(m.boardId) || STATE.boards[0] || null) : null; }
+function maxSeats() { return Math.max(1, ...STATE.boards.map(b => parseInt(b.seatCount) || 5)); }
+function seatCount() { const b = activeBoard(); return b ? (parseInt(b.seatCount) || 5) : maxSeats(); }
+const memberOf = (u, boardId) => (u.memberships || []).find(m => m.boardId === boardId) || null;
+function activeMembership(u) { const b = activeBoard(); return b ? memberOf(u, b.id) : null; }
+const isVoter = u => { const m = activeMembership(u); return u.active !== false && !!m && (m.role === 'member' || m.role === 'president'); };
 function votingUsers() { return STATE.users.filter(isVoter); }
-function seatUser(n) { return STATE.users.find(u => u.district === n && isVoter(u)) || null; }
-// The chair is whoever sits in the acting-chair seat, otherwise the president.
+function seatUser(n) { return STATE.users.find(u => { const m = activeMembership(u); return m && m.seat === n && isVoter(u); }) || null; }
+function boardChairCanMove() { const b = activeBoard(); return !!(b && b.chairCanMove); }
+// The chair is whoever sits in the acting-chair seat, otherwise the board's president.
 function chairUser() {
   const seat = STATE.session.actingChairSeat;
   if (seat) { const u = seatUser(seat); if (u) return u; }
-  return STATE.users.find(u => u.role === 'president' && u.active !== false) || null;
+  return STATE.users.find(u => { const m = activeMembership(u); return u.active !== false && m && m.role === 'president'; }) || null;
 }
 function snapshotVoters() {
   const votes = STATE.session.votes || {};
-  return votingUsers().map(u => ({ id: u.id, name: u.name, seat: u.district || null, role: u.role, vote: votes[u.id] || null }));
+  return votingUsers().map(u => { const m = activeMembership(u); return { id: u.id, name: u.name, seat: m.seat || null, role: m.role, vote: votes[u.id] || null }; });
+}
+// ── pass rules ──
+function cleanRule(r) {
+  r = r || {};
+  const mode = ['simple', 'members_majority', 'fraction', 'count'].includes(r.mode) ? r.mode : 'simple';
+  if (mode === 'fraction') {
+    const f = Number(r.fraction);
+    if (!(f > 0.5 && f <= 1)) return { error: 'Required share must be above 50% and up to 100%' };
+    const basis = ['cast', 'present', 'members'].includes(r.basis) ? r.basis : 'cast';
+    return { rule: { mode, fraction: Math.round(f * 10000) / 10000, basis } };
+  }
+  if (mode === 'count') {
+    const c = parseInt(r.count);
+    if (!(c >= 1 && c <= 99)) return { error: 'Required number of For votes must be 1-99' };
+    return { rule: { mode, count: c } };
+  }
+  return { rule: { mode } };
+}
+function evalRule(board, yes, no, abs, members) {
+  const r = (board && board.rule) || { mode: 'simple' };
+  if (r.mode === 'members_majority') return yes * 2 > members;
+  if (r.mode === 'count') return yes >= r.count;
+  if (r.mode === 'fraction') {
+    const base = r.basis === 'members' ? members : r.basis === 'present' ? yes + no + abs : yes + no;
+    return base > 0 && yes >= Math.ceil(r.fraction * base - 1e-9) && yes > no;
+  }
+  return yes > no;
+}
+function ruleText(board) {
+  const r = (board && board.rule) || { mode: 'simple' };
+  const pct = f => { const p = Math.round(f * 1000) / 10; return Math.abs(f - 2/3) < 0.002 ? 'Two-thirds' : Math.abs(f - 3/4) < 0.002 ? 'Three-fourths' : p + '%'; };
+  if (r.mode === 'members_majority') return 'Majority of all members (more than half of the board)';
+  if (r.mode === 'count') return 'At least ' + r.count + ' For votes';
+  if (r.mode === 'fraction') return pct(r.fraction) + ' of ' + (r.basis === 'members' ? 'all members of the board' : r.basis === 'present' ? 'members voting (abstentions count)' : 'votes cast (abstentions not counted)');
+  return 'Simple majority (more For than Against)';
+}
+// Members of a board right now, independent of which meeting is active (for archives and PDFs).
+function boardMembersSnapshot(board) {
+  const out = [];
+  STATE.users.filter(u => u.active !== false).forEach(u => {
+    const m = board ? memberOf(u, board.id) : null;
+    if (m && (m.role === 'member' || m.role === 'president')) out.push({ id: u.id, name: u.name, role: m.role, seat: m.seat || null });
+    else if (u.role === 'secretary') out.push({ id: u.id, name: u.name, role: 'secretary', seat: null });
+  });
+  return out;
+}
+function boardRecordInfo(board) {
+  return { boardId: board ? board.id : null, boardName: board ? board.name : '', seatCount: board ? board.seatCount : 5,
+    seatLabel: board ? board.seatLabel || 'District' : 'District', rule: ruleText(board), members: boardMembersSnapshot(board) };
+}
+// Check and normalise a user's board memberships. Returns {list} or {error}.
+function sanitizeMemberships(user, list) {
+  const out = [], seen = new Set();
+  for (const m of (Array.isArray(list) ? list : [])) {
+    const b = boardById(parseInt(m.boardId));
+    if (!b || seen.has(b.id)) continue;
+    seen.add(b.id);
+    const role = m.role === 'president' ? 'president' : 'member';
+    let seat = m.seat === null || m.seat === '' || m.seat === undefined ? null : parseInt(m.seat);
+    if (seat !== null && !(seat >= 1 && seat <= b.seatCount)) return { error: 'Seat ' + m.seat + ' does not exist on ' + b.name + ' (1-' + b.seatCount + ')' };
+    if (seat !== null) {
+      const other = STATE.users.find(x => x.id !== user.id && x.active !== false && (memberOf(x, b.id) || {}).seat === seat);
+      if (other) return { error: 'Seat ' + seat + ' on ' + b.name + ' is already held by ' + other.name };
+    }
+    out.push({ boardId: b.id, seat, role });
+  }
+  return { list: out };
 }
 // Keep every round of motion/voting on the agenda item so nothing is lost when the session is cleared.
 function recordRound(item, extra) {
@@ -545,10 +647,19 @@ function recordRound(item, extra) {
     secondBy: ses.motion.secondBy ? ses.motion.secondBy.name : null,
     presidedBy: chair ? chair.name : null,
     actingChair: !!ses.actingChairSeat,
+    rule: ruleText(activeBoard()),
     voters: snapshotVoters(),
   }, extra);
   item.voteRounds.push(round);
   return round;
+}
+
+// Moving to a different meeting (possibly a different board): drop anything left over from the last one.
+function switchMeeting() {
+  const ses = STATE.session;
+  ses.actingChairSeat = null; ses.phase = 'idle'; ses.motion = { madeBy:null, secondBy:null };
+  ses.votes = {}; ses.votingOpen = false; ses.voteResult = null;
+  ses.deferralMode = false; ses.deferralDate = ''; ses.deferralMemo = '';
 }
 
 // Every action goes through here: an exception in one action is logged and reported back,
@@ -582,15 +693,7 @@ function runAction({ action, payload = {} }) {
 
     case 'SAVE_SETTINGS': {
       const p = Object.assign({}, payload);
-      const unseated = [];
-      if (p.seatCount !== undefined) {
-        const n = parseInt(p.seatCount);
-        if (!(n >= 1 && n <= 99)) return { ok:false, error:'Seat count must be between 1 and 99' };
-        p.seatCount = n;
-        S.users.forEach(u => { if (u.district && u.district > n) { unseated.push(u.name); u.district = null; } });
-        if (ses.actingChairSeat && ses.actingChairSeat > n) ses.actingChairSeat = null;
-      }
-      if (p.seatLabel !== undefined) p.seatLabel = String(p.seatLabel).trim().slice(0, 20) || 'District';
+      ['seatCount', 'seatLabel', 'chairCanMove'].forEach(k => delete p[k]);   // these belong to a board now (SAVE_BOARD)
       if (p.espnowChannel !== undefined) {
         const c = parseInt(p.espnowChannel);
         if (!(c >= 1 && c <= 13)) return { ok:false, error:'Radio channel must be 1-13' };
@@ -601,30 +704,89 @@ function runAction({ action, payload = {} }) {
         if (!/^[A-Za-z0-9._-]{3,24}$/.test(k)) return { ok:false, error:'Device key must be 3-24 letters, numbers, dots, dashes or underscores' };
         p.espnowKey = k;
       }
-      if (p.chairCanMove !== undefined) p.chairCanMove = !!p.chairCanMove;
       Object.assign(S.settings, p);
+      return { ok: true };
+    }
+
+    // ── BOARDS ─────────────────────────────────
+    case 'ADD_BOARD': {
+      const name = String(payload.name || '').trim().slice(0, 60);
+      if (!name) return { ok:false, error:'Give the board a name' };
+      if (S.boards.some(b => b.name.toLowerCase() === name.toLowerCase())) return { ok:false, error:'A board with that name already exists' };
+      const n = payload.seatCount === undefined ? 5 : parseInt(payload.seatCount);
+      if (!(n >= 1 && n <= 99)) return { ok:false, error:'Seat count must be between 1 and 99' };
+      const rule = cleanRule(payload.rule); if (rule.error) return { ok:false, error: rule.error };
+      const board = { id: Math.max(0, ...S.boards.map(b => b.id)) + 1, name, seatCount: n,
+        seatLabel: String(payload.seatLabel || 'Seat').trim().slice(0, 20) || 'Seat', chairCanMove: !!payload.chairCanMove, rule: rule.rule };
+      S.boards.push(board);
+      return { ok: true, board };
+    }
+    case 'SAVE_BOARD': {
+      const b = boardById(parseInt(payload.id));
+      if (!b) return { ok:false, error:'Board not found' };
+      const upd = {}, unseated = [];
+      if (payload.name !== undefined) {
+        const name = String(payload.name).trim().slice(0, 60);
+        if (!name) return { ok:false, error:'Give the board a name' };
+        if (S.boards.some(x => x.id !== b.id && x.name.toLowerCase() === name.toLowerCase())) return { ok:false, error:'A board with that name already exists' };
+        upd.name = name;
+      }
+      if (payload.seatLabel !== undefined) upd.seatLabel = String(payload.seatLabel).trim().slice(0, 20) || 'Seat';
+      if (payload.chairCanMove !== undefined) upd.chairCanMove = !!payload.chairCanMove;
+      if (payload.rule !== undefined) { const r = cleanRule(payload.rule); if (r.error) return { ok:false, error: r.error }; upd.rule = r.rule; }
+      if (payload.seatCount !== undefined) {
+        const n = parseInt(payload.seatCount);
+        if (!(n >= 1 && n <= 99)) return { ok:false, error:'Seat count must be between 1 and 99' };
+        upd.seatCount = n;
+        S.users.forEach(u => { const m = memberOf(u, b.id); if (m && m.seat && m.seat > n) { unseated.push(u.name); m.seat = null; } });
+        if (activeBoard() && activeBoard().id === b.id && ses.actingChairSeat && ses.actingChairSeat > n) ses.actingChairSeat = null;
+      }
+      Object.assign(b, upd);
       return { ok: true, unseated };
+    }
+    case 'DELETE_BOARD': {
+      const id = parseInt(payload.id);
+      if (!boardById(id)) return { ok:false, error:'Board not found' };
+      if (S.boards.length < 2) return { ok:false, error:'At least one board is required' };
+      if (S.meetings.some(m => m.boardId === id) || S.archive.some(a => a.boardId === id)) return { ok:false, error:'This board still has meetings or archived records. Delete or move those first.' };
+      S.boards = S.boards.filter(b => b.id !== id);
+      S.users.forEach(u => { u.memberships = (u.memberships || []).filter(m => m.boardId !== id); });
+      return { ok: true };
     }
 
     // ── SEATS & CHAIR ──────────────────────────
     case 'SET_SEAT': {
+      const board = payload.boardId ? boardById(parseInt(payload.boardId)) : (activeBoard() || S.boards[0]);
+      if (!board) return { ok:false, error:'Board not found' };
       const n = parseInt(payload.seat);
-      if (!(n >= 1 && n <= seatCount())) return { ok:false, error:'Seat out of range' };
+      if (!(n >= 1 && n <= board.seatCount)) return { ok:false, error:'Seat out of range' };
+      const clearSeat = (except) => S.users.forEach(x => { const m = memberOf(x, board.id); if (m && m.seat === n && x.id !== except) m.seat = null; });
       if (payload.userId === null || payload.userId === '' || payload.userId === undefined) {
-        S.users.forEach(u => { if (u.district === n) u.district = null; });
-        if (ses.actingChairSeat === n) ses.actingChairSeat = null;
+        clearSeat(null);
+        if (activeBoard() && activeBoard().id === board.id && ses.actingChairSeat === n) ses.actingChairSeat = null;
         return { ok: true };
       }
       const u = S.users.find(x => x.id === payload.userId);
       if (!u) return { ok:false, error:'User not found' };
       if (u.role !== 'member' && u.role !== 'president') return { ok:false, error:'Only council members and the president hold seats' };
-      S.users.forEach(x => { if (x.district === n && x.id !== u.id) x.district = null; });
-      u.district = n;
+      clearSeat(u.id);
+      let m = memberOf(u, board.id);
+      if (!m) { m = { boardId: board.id, seat: null, role: u.role === 'president' ? 'president' : 'member' }; u.memberships = (u.memberships || []).concat([m]); }
+      m.seat = n;
+      return { ok: true };
+    }
+    case 'SET_MEMBERSHIPS': {
+      const u = S.users.find(x => x.id === payload.userId);
+      if (!u) return { ok:false, error:'User not found' };
+      const r = sanitizeMemberships(u, payload.memberships);
+      if (r.error) return { ok:false, error:r.error };
+      u.memberships = r.list;
       return { ok: true };
     }
 
     case 'SET_ACTING_CHAIR': {
       if (payload.seat === null || payload.seat === '' || payload.seat === undefined) { ses.actingChairSeat = null; return { ok: true }; }
+      if (!activeBoard()) return { ok:false, error:'No meeting is in progress' };
       const n = parseInt(payload.seat);
       if (!(n >= 1 && n <= seatCount())) return { ok:false, error:'Seat out of range' };
       if (!seatUser(n)) return { ok:false, error:'No active member is assigned to seat ' + n };
@@ -659,7 +821,10 @@ function runAction({ action, payload = {} }) {
     // ── USERS ──────────────────────────────────
     case 'ADD_USER': {
       const av = payload.name.split(' ').map(w=>w[0]).join('').substring(0,2).toUpperCase();
-      const user = { id: Date.now(), name: payload.name, role: payload.role, avatar: av, district: payload.district||null, active: payload.active !== false };
+      const user = { id: Date.now(), name: payload.name, role: payload.role, avatar: av, active: payload.active !== false, memberships: [] };
+      let ms = payload.memberships;
+      if (!ms && payload.district) { const b = activeBoard() || S.boards[0]; ms = [{ boardId: b.id, seat: payload.district, role: payload.role === 'president' ? 'president' : 'member' }]; }   // older callers
+      if (ms) { const r = sanitizeMemberships(user, ms); if (r.error) return { ok:false, error:r.error }; user.memberships = r.list; }
       S.users.push(user);
       return { ok: true, user };
     }
@@ -669,19 +834,33 @@ function runAction({ action, payload = {} }) {
 
     case 'UPDATE_USER': {
       const u = S.users.find(x => x.id === payload.id);
-      if (u) Object.assign(u, payload);
+      if (!u) return { ok: true };
+      const p = Object.assign({}, payload);
+      delete p.memberships; delete p.district;
+      let ms = payload.memberships;
+      if (!ms && payload.district !== undefined) {        // older callers: one seat on the active (or first) board
+        const b = activeBoard() || S.boards[0];
+        ms = (u.memberships || []).filter(m => m.boardId !== b.id);
+        if (payload.district) ms.push({ boardId: b.id, seat: payload.district, role: (memberOf(u, b.id) || {}).role || (u.role === 'president' ? 'president' : 'member') });
+      }
+      if (ms) { const r = sanitizeMemberships(u, ms); if (r.error) return { ok:false, error:r.error }; u.memberships = r.list; }
+      Object.assign(u, p);
       return { ok: true };
     }
 
     // ── MEETINGS ───────────────────────────────
     case 'CREATE_MEETING': {
-      const m = { id: Date.now(), ...payload, status:'scheduled', agenda:[] };
+      const bid = boardById(parseInt(payload.boardId)) ? parseInt(payload.boardId) : S.boards[0].id;
+      const m = { id: Date.now(), ...payload, boardId: bid, status:'scheduled', agenda:[] };
       S.meetings.push(m);
       return { ok: true, meeting: m };
     }
     case 'UPDATE_MEETING': {
       const m = S.meetings.find(x => x.id === payload.id);
-      if (m) Object.assign(m, payload);
+      if (!m) return { ok: true };
+      const p = Object.assign({}, payload);
+      if (p.boardId !== undefined) { if (!boardById(parseInt(p.boardId)) || m.id === ses.activeMeetingId) delete p.boardId; else p.boardId = parseInt(p.boardId); }
+      Object.assign(m, p);
       return { ok: true };
     }
     case 'DELETE_MEETING':
@@ -691,6 +870,7 @@ function runAction({ action, payload = {} }) {
 
     case 'SET_ACTIVE_MEETING':
       S.meetings.forEach(m => m.status = m.id === payload.id ? 'active' : m.status === 'active' ? 'scheduled' : m.status);
+      if (ses.activeMeetingId !== payload.id) switchMeeting();
       ses.activeMeetingId = payload.id;
       return { ok: true };
 
@@ -725,6 +905,7 @@ function runAction({ action, payload = {} }) {
     case 'ACTIVATE_ITEM': {
       const m = S.meetings.find(x => x.id === payload.meetingId);
       if (!m) return { ok:false, error:'Meeting not found' };
+      if (ses.activeMeetingId !== payload.meetingId) switchMeeting();
       ses.activeMeetingId = payload.meetingId;
       ses.currentAgendaItemId = payload.itemId;
       ses.phase = 'idle';
@@ -842,7 +1023,7 @@ function runAction({ action, payload = {} }) {
       if (ses.phase !== 'motion') return { ok:false, error:'Not in motion phase' };
       const u = S.users.find(x => x.id === payload.userId);
       if (!u) return { ok:false, error:'User not found' };
-      if (!S.settings.chairCanMove && chairUser() && chairUser().id === u.id) return { ok:false, error:'The chair presides and cannot make or second motions' };
+      if (!boardChairCanMove() && chairUser() && chairUser().id === u.id) return { ok:false, error:'The chair presides and cannot make or second motions' };
       if (ses.motion.secondBy?.id === payload.userId) return { ok:false, error:'Already seconded' };
       ses.motion.madeBy = { id:u.id, name:u.name };
       return { ok: true };
@@ -851,7 +1032,7 @@ function runAction({ action, payload = {} }) {
       if (ses.phase !== 'motion') return { ok:false, error:'Not in motion phase' };
       const u = S.users.find(x => x.id === payload.userId);
       if (!u) return { ok:false, error:'User not found' };
-      if (!S.settings.chairCanMove && chairUser() && chairUser().id === u.id) return { ok:false, error:'The chair presides and cannot make or second motions' };
+      if (!boardChairCanMove() && chairUser() && chairUser().id === u.id) return { ok:false, error:'The chair presides and cannot make or second motions' };
       if (!ses.motion.madeBy) return { ok:false, error:'No motion to second' };
       if (ses.motion.madeBy.id === payload.userId) return { ok:false, error:'Cannot second own motion' };
       ses.motion.secondBy = { id:u.id, name:u.name };
@@ -873,18 +1054,20 @@ function runAction({ action, payload = {} }) {
 
     case 'CAST_VOTE':
       if (!ses.votingOpen) return { ok:false, error:'Voting not open' };
+      { const vu = S.users.find(x => x.id === payload.userId); if (!vu || !isVoter(vu)) return { ok:false, error:'Not a voting member of this board' }; }
       ses.votes[payload.userId] = payload.vote;
       return { ok: true };
 
     case 'CLOSE_VOTING': {
       ses.votingOpen = false;
       // Only count votes from currently active voting members
-      const activeVoterIds = new Set(S.users.filter(u => u.active !== false && (u.role==='member'||u.role==='president')).map(u=>u.id));
+      const activeVoterIds = new Set(votingUsers().map(u => u.id));
       const activeVotes = Object.entries(ses.votes).filter(([uid]) => activeVoterIds.has(parseInt(uid))).map(([,v])=>v);
       const yes = activeVotes.filter(v=>v==='yes').length;
       const no  = activeVotes.filter(v=>v==='no').length;
       const abs = activeVotes.filter(v=>v==='abstain').length;
-      ses.voteResult = { yes, no, abs, passed: yes > no, votes: {...ses.votes} };
+      const passedNow = evalRule(activeBoard(), yes, no, abs, votingUsers().length);
+      ses.voteResult = { yes, no, abs, passed: passedNow, votes: {...ses.votes}, rule: ruleText(activeBoard()) };
       // Stamp the vote result onto the agenda item so it persists after session resets
       const votedItem = currentItem();
       if (votedItem) {
@@ -1098,8 +1281,7 @@ function runAction({ action, payload = {} }) {
         motionBy: ses.motion.madeBy?.name,
         secondBy: ses.motion.secondBy?.name,
         motion: JSON.parse(JSON.stringify(ses.motion)),
-        seatCount: seatCount(),
-        seatLabel: S.settings.seatLabel || 'District',
+        ...boardRecordInfo(activeBoard()),
         presidedBy: chairUser() ? chairUser().name : null,
         actingChair: !!ses.actingChairSeat,
       });
@@ -1128,10 +1310,12 @@ function runAction({ action, payload = {} }) {
     case 'IMPORT_ALL':
       if (payload.org)       Object.assign(S.org, payload.org);
       if (payload.settings)  Object.assign(S.settings, payload.settings);
+      if (payload.boards)    S.boards = payload.boards;
       if (payload.users)     S.users = payload.users;
       if (payload.meetings)  S.meetings = payload.meetings;
       if (payload.archive)   S.archive = payload.archive;
       if (payload.rolePerms) Object.assign(S.rolePerms, payload.rolePerms);
+      migrateBoards(S);          // accepts exports made before boards existed
       return { ok: true };
 
     case 'RESET_DATA':

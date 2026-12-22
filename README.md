@@ -68,6 +68,15 @@ council-server/
 
 ---
 
+## Boards (Council, Land Use, BZA…)
+
+One Dais server can run any number of **boards**. Each board has its own name, number of voting seats, seat name (District / Ward / Place…), member list, and **pass rule**. Set them up under **Administration → 🏛 Boards & Devices**; add people to boards (with a seat and a role of Member or President/Chair) under **Users**. The same person can sit on several boards with a different seat on each.
+
+- **Meetings belong to a board**, chosen when the meeting is created. The board of the meeting in progress decides who may vote, who chairs, and which rule applies. Boards meet on different days, so they share the same voting boxes: box 3 is always seat 3. The boxes and bridge cover the largest board.
+- **Pass rule** (changeable per board at any time): simple majority (more For than Against); majority of all members; two-thirds; three-fourths; any other percentage; or a fixed number of For votes. Percentages can be counted against votes cast, members voting (abstentions count), or all members. The rule in force is printed on the PDF and stored with every vote round in the archive.
+- **Visibility:** admins and the secretary see every board. Everyone else sees only the meetings and archive of boards they belong to. Note: this is a convenience filter in the screen, not security. Sign-in is still "pick your name" with no passwords, so add real accounts and HTTPS before exposing Dais beyond the council room.
+- Existing data upgrades automatically: everything becomes a board called **City Council** with its old seat count, label and members.
+
 ## Roles
 
 | Role       | Access |
@@ -204,10 +213,3 @@ void loop() {
 2. Add the new member, set their Role to Council Member, assign their District
 3. The ESP32 at that seat automatically resolves to the new person — no firmware change needed
 
-
----
-
-## License
-
-Apache License 2.0 — see [LICENSE](LICENSE). The bundled flasher library `esptool-js` (in `public/vendor/`) is also Apache-2.0.
-The name "Dais" and its logo are not licensed for use as a brand of a different product.

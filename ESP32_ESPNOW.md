@@ -5,12 +5,13 @@ voter boxes (one per seat) ──radio──▶ master box ──USB──▶ co
 ```
 
 No WiFi network is needed for the boxes. Every box runs the **same firmware**; which seat it is (and whether it is
-the master) is stored on the chip and set from **Administration → Seats & Devices**.
+the master) is stored on the chip and set from **Administration → Boards & Devices**.
 
-## 1. Choose the council size (Administration → Seats & Devices)
+## 1. Set up your boards (Administration → Boards & Devices)
+Every board (Council, Land Use, BZA…) has its own seats, members and pass rule, but **all boards share the same boxes** — box N is seat N on whichever board is meeting. Build as many boxes as your largest board needs.
 * **Number of voting seats** — default 5, up to 99. **Seat name** is what you call them (District, Ward, Seat…).
 * Assign a member to each seat in the table. Shrinking the council un-seats anyone in a seat that no longer exists.
-* **Acting chair** — the President presides by default. Press **Make chair** on any seat to let that member preside
+* **Acting chair** — the President presides by default. Press **Act as chair** on any seat to let that member preside
   instead. They get the *President Controls* tab and their box becomes the chair box. It resets when the meeting is archived.
 * Rule: the chair presides and only votes — the chair cannot make or second a motion (tick *“The chair may also make and
   second motions”* to allow it). Enforced by the server, the boxes and the web page.
@@ -24,7 +25,7 @@ On any computer **with internet** (the Pi is fine if it has internet during setu
 This is needed once (and again only after a firmware update). Afterwards flashing needs no internet.
 
 ## 3. Set up each box from the website
-Administration → Seats & Devices → **Set up a voter box** (or *Set up master box*, or *Set up box* on a seat row):
+Administration → Boards & Devices → **Set up a voter box** (or *Set up master box*, or *Set up box* on a seat row):
 1. Say what the box is and which seat it is for.
 2. Plug the box into the computer with USB and press **Connect box**.
 3. Press **Install firmware & set up**. The page flashes the chip and stores seat, channel and key, then reads them back
@@ -40,7 +41,7 @@ No Chrome? Flash `public/firmware/council-espnow.bin` at address 0x0 with any ES
 
 ## 4. Run the bridge on the council computer
 Plug the **master** box into the computer and run `sudo ./install-espnow.sh` once (installs the `council-espnow` service).
-The Seats & Devices page shows *Bridge running / Master connected / voter boxes heard* live.
+The Boards & Devices page shows *Bridge running / Master connected / voter boxes heard* live.
 
 ## Using the boxes
 | Button (voter) | Does |

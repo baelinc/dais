@@ -551,7 +551,7 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
         <div class="page-header">
           <div><div class="page-title">Meetings</div><div class="page-sub">Manage meetings and agendas</div></div>
           <div class="btn-row">
-            <button class="btn btn-gold" onclick="openModal('modal-new-meeting')">+ New Meeting</button>
+            <button class="btn btn-gold" onclick="openNewMeeting()">+ New Meeting</button>
             <button class="btn btn-outline" onclick="openImportModal()">⬆ Import Agenda</button>
           </div>
         </div>
@@ -689,7 +689,7 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
         <div style="display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap;" id="adm-tabs">
           <button class="btn btn-navy" onclick="showAdmTab('adm-appearance')">🎨 Appearance</button>
           <button class="btn btn-outline" onclick="showAdmTab('adm-users')">👥 Users</button>
-          <button class="btn btn-outline" onclick="showAdmTab('adm-seats')">🪑 Seats &amp; Devices</button>
+          <button class="btn btn-outline" onclick="showAdmTab('adm-seats')">🏛 Boards &amp; Devices</button>
           <button class="btn btn-outline" onclick="showAdmTab('adm-system')">⚙️ System</button>
           <button class="btn btn-outline" onclick="showAdmTab('adm-roles')">🔐 Roles</button>
         </div>
@@ -724,9 +724,9 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
 
         <div id="adm-users" style="display:none;">
           <div class="g2">
-            <div class="card"><div class="card-hdr"><span class="card-title">Members & Staff</span><button class="btn btn-gold btn-sm" onclick="openModal('modal-add-user')">+ Add</button></div>
+            <div class="card"><div class="card-hdr"><span class="card-title">Members & Staff</span><button class="btn btn-gold btn-sm" onclick="openAddUser()">+ Add</button></div>
               <div class="card-body" style="padding:0;overflow-x:auto;">
-                <table class="data-table"><thead><tr><th>Name</th><th>Role</th><th class="seat-th-label">District</th><th></th></tr></thead><tbody id="users-tbody"></tbody></table>
+                <table class="data-table"><thead><tr><th>Name</th><th>Role</th><th>Boards</th><th></th></tr></thead><tbody id="users-tbody"></tbody></table>
               </div>
             </div>
           </div>
@@ -735,15 +735,39 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
         <div id="adm-seats" style="display:none;">
           <div class="g2">
             <div>
-              <div class="card"><div class="card-hdr"><span class="card-title">Council Size</span></div><div class="card-body">
+              <div class="card"><div class="card-hdr"><span class="card-title">Boards</span></div><div class="card-body">
+                <div class="form-row"><label class="form-label">Board</label><select class="field" id="adm-board-sel" onchange="admBoardChanged()"></select></div>
+                <div class="form-row"><label class="form-label">Name</label><input class="field" id="adm-board-name" maxlength="60"/></div>
                 <div class="form-row"><label class="form-label">Number of voting seats</label><input class="field" id="adm-seat-count" type="number" min="1" max="99"/></div>
-                <div class="form-row"><label class="form-label">Seat name (what each seat is called)</label><input class="field" id="adm-seat-label" maxlength="20" placeholder="District, Ward, Seat, Place…"/></div>
+                <div class="form-row"><label class="form-label">Seat name (District, Seat, Ward, Place…)</label><input class="field" id="adm-seat-label" maxlength="20"/></div>
+                <div class="form-row"><label class="form-label">A motion passes when…</label>
+                  <select class="field" id="adm-rule-mode" onchange="admRuleModeChanged()">
+                    <option value="simple">Simple majority: more For than Against</option>
+                    <option value="members_majority">Majority of ALL members of the board</option>
+                    <option value="two_thirds">Two-thirds</option>
+                    <option value="three_fourths">Three-fourths</option>
+                    <option value="percent">Another percentage…</option>
+                    <option value="count">A fixed number of For votes…</option>
+                  </select>
+                  <div id="adm-rule-extra" style="margin-top:8px;display:none;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <span id="adm-rule-pct-wrap" style="display:none;"><input class="field" id="adm-rule-pct" type="number" min="51" max="100" style="width:90px;display:inline-block;"/> %</span>
+                    <span id="adm-rule-count-wrap" style="display:none;"><input class="field" id="adm-rule-count" type="number" min="1" max="99" style="width:90px;display:inline-block;"/> For votes</span>
+                    <select class="field" id="adm-rule-basis" style="width:auto;display:none;">
+                      <option value="cast">of votes cast (abstentions not counted)</option>
+                      <option value="present">of members voting (abstentions count)</option>
+                      <option value="members">of all members of the board</option>
+                    </select>
+                  </div>
+                </div>
                 <div class="form-row"><label style="display:flex;align-items:center;gap:10px;cursor:pointer;"><input type="checkbox" id="adm-chair-moves"/> <span style="font-size:13px;">The chair may also make and second motions</span></label>
                   <div style="font-size:11px;color:var(--c-gray);margin-top:4px;">Off by default: the chair presides and only votes.</div></div>
-                <button class="btn btn-gold" onclick="saveSeatSettings()">Save</button>
+                <div class="btn-row"><button class="btn btn-gold" onclick="saveBoard()">Save board</button><button class="btn btn-outline" onclick="deleteBoard()">Delete board</button></div>
                 <div id="adm-seat-msg" style="font-size:12px;margin-top:8px;"></div>
+                <div class="divider"></div>
+                <label class="form-label">Add a board</label>
+                <div style="display:flex;gap:8px;"><input class="field" id="adm-new-board" placeholder="e.g. Board of Zoning Appeals" maxlength="60"/><button class="btn btn-navy" onclick="addBoard()">Add</button></div>
               </div></div>
-              <div class="card"><div class="card-hdr"><span class="card-title">Voting Boxes (ESP32)</span></div><div class="card-body">
+              <div class="card"><div class="card-hdr"><span class="card-title">Voting Boxes (ESP32) — shared by every board</span></div><div class="card-body">
                 <div id="dev-status" style="font-size:13px;line-height:1.7;margin-bottom:10px;">Checking…</div>
                 <div class="btn-row">
                   <button class="btn btn-gold btn-sm" onclick="openDeviceWizard('master')">🔌 Set up master box</button>
@@ -757,10 +781,10 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
               </div></div>
             </div>
             <div>
-              <div class="card"><div class="card-hdr"><span class="card-title">Seats &amp; Acting Chair</span></div><div class="card-body" style="padding:0;overflow-x:auto;">
-                <table class="data-table"><thead><tr><th id="seat-th">Seat</th><th>Member</th><th>Chair</th><th>Box</th></tr></thead><tbody id="seats-tbody"></tbody></table>
+              <div class="card"><div class="card-hdr"><span class="card-title" id="seats-card-title">Seats</span></div><div class="card-body" style="padding:0;overflow-x:auto;">
+                <table class="data-table"><thead><tr><th id="seat-th">Seat</th><th>Member</th><th>Role</th><th>Box</th></tr></thead><tbody id="seats-tbody"></tbody></table>
               </div>
-              <div style="padding:10px 16px;font-size:11px;color:var(--c-gray);">The President presides unless you pick another seat as acting chair. The acting chair gets the President Controls tab and a chair box can start motions and votes. The choice resets when the meeting is archived.</div></div>
+              <div style="padding:10px 16px;font-size:11px;color:var(--c-gray);">Seat numbers are also the box numbers: box 3 is always seat 3, whichever board is meeting. The President / Chair presides; pick <em>Act as chair</em> to have another member preside for the meeting in progress (resets when it is archived). Add people to boards under Users.</div></div>
             </div>
           </div>
         </div>
@@ -836,6 +860,7 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
   <div class="modal-box">
     <div class="modal-hdr"><span class="modal-title">New Meeting</span><button class="modal-close" onclick="closeModal('modal-new-meeting')">×</button></div>
     <div class="modal-body">
+      <div class="form-row"><label class="form-label">Board</label><select class="field" id="nm-board"></select></div>
       <div class="form-row"><label class="form-label">Title</label><input class="field" id="nm-title" placeholder="Regular Council Meeting — April 4, 2026"/></div>
       <div class="form-row"><label class="form-label">Date</label><input class="field" type="date" id="nm-date"/></div>
       <div class="form-row"><label class="form-label">Time</label><input class="field" type="time" id="nm-time" value="18:00"/></div>
@@ -942,8 +967,8 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
     <div class="modal-hdr"><span class="modal-title">Add Member</span><button class="modal-close" onclick="closeModal('modal-add-user')">×</button></div>
     <div class="modal-body">
       <div class="form-row"><label class="form-label">Full Name</label><input class="field" id="mu-name" placeholder="Full name"/></div>
-      <div class="form-row"><label class="form-label">Role</label><select class="field" id="mu-role" onchange="document.getElementById('mu-district-row').style.display=(this.value==='member'||this.value==='president')?'block':'none'"><option value="member">Council Member</option><option value="president">President</option><option value="secretary">Secretary</option><option value="admin">Administrator</option></select></div>
-      <div class="form-row" id="mu-district-row"><label class="form-label seat-field-label">District Seat</label><select class="field" id="mu-district"><option value="">— No seat assigned —</option></select></div>
+      <div class="form-row"><label class="form-label">Role</label><select class="field" id="mu-role" onchange="document.getElementById('mu-district-row').style.display=(this.value==='member'||this.value==='president')?'block':'none'"><option value="member">Board Member</option><option value="president">President</option><option value="secretary">Secretary</option><option value="admin">Administrator</option></select></div>
+      <div class="form-row" id="mu-district-row"><label class="form-label">Boards &amp; seats</label><div id="mu-memberships"></div></div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-add-user')">Cancel</button>
@@ -1023,15 +1048,13 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
       <div class="form-row"><label class="form-label">Full Name</label><input class="field" id="edit-user-name"/></div>
       <div class="form-row"><label class="form-label">Role</label>
         <select class="field" id="edit-user-role" onchange="document.getElementById('edit-district-row').style.display=(this.value==='member'||this.value==='president')?'block':'none'">
-          <option value="member">Council Member</option>
+          <option value="member">Board Member</option>
           <option value="president">President</option>
           <option value="secretary">Secretary</option>
           <option value="admin">Administrator</option>
         </select>
       </div>
-      <div class="form-row" id="edit-district-row"><label class="form-label seat-field-label">District Seat</label>
-        <select class="field" id="edit-user-district"><option value="">— No seat assigned —</option></select>
-      </div>
+      <div class="form-row" id="edit-district-row"><label class="form-label">Boards &amp; seats</label><div id="edit-memberships"></div></div>
       <div class="form-row"><label class="form-label">Status</label>
         <label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:8px 0;">
           <input type="checkbox" id="edit-user-active" style="width:18px;height:18px;cursor:pointer;"/>
@@ -1272,17 +1295,39 @@ function currentItem() {
   const m = activeMeeting();
   return m?.agenda?.find(a => a.id === S.session?.currentAgendaItemId) || null;
 }
-function voterUsers() { return (S?.users || []).filter(u => (u.role === 'member' || u.role === 'president') && u.active !== false); }
+const escH = x => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// ── boards & seats (each meeting belongs to a board; seats and members are per board) ──
+const boardsList = () => S?.boards || [];
+const boardOf = id => boardsList().find(b => b.id === id) || null;
+function activeBoardObj() { const m = activeMeeting(); return m ? (boardOf(m.boardId) || boardsList()[0] || null) : null; }
+const membershipOn = (u, boardId) => (u.memberships || []).find(m => m.boardId === boardId) || null;
+function myMembership(u) { const b = activeBoardObj(); return b ? membershipOn(u, b.id) : null; }
+function seatOf(u) { const m = myMembership(u); return m ? m.seat : null; }
+function voterUsers() {
+  const b = activeBoardObj(); if (!b) return [];
+  return (S?.users || []).filter(u => { const m = membershipOn(u, b.id); return u.active !== false && m && (m.role === 'member' || m.role === 'president'); });
+}
 function phaseLabel(p) { return {idle:'Idle',motion:'Motion & Second',discussion:'Discussion',voting:'Voting Open',public_comment:'Public Comment',completed:'Completed'}[p] || 'Idle'; }
-// ── seats & chair ──
-function seatCountN() { return Math.max(1, parseInt(S?.settings?.seatCount) || 5); }
-function seatLabelStr() { return S?.settings?.seatLabel || 'District'; }
-function seatHolder(n) { return voterUsers().find(u => u.district === n) || null; }
+function seatCountN() { return Math.max(1, parseInt(activeBoardObj()?.seatCount) || 5); }
+function seatLabelStr() { return activeBoardObj()?.seatLabel || 'Seat'; }
+function seatHolder(n) { return voterUsers().find(u => seatOf(u) === n) || null; }
 function actingChairUser() { const n = S?.session?.actingChairSeat; return n ? seatHolder(n) : null; }
-function chairUserObj() { return actingChairUser() || (S?.users || []).find(u => u.role === 'president' && u.active !== false) || null; }
+function chairUserObj() { return actingChairUser() || voterUsers().find(u => myMembership(u).role === 'president') || null; }
 function isChairUser(u) { const c = chairUserObj(); return !!(u && c && c.id === u.id); }
+function boardChairCanMove() { return !!activeBoardObj()?.chairCanMove; }
+const isStaff = u => !!u && (u.role === 'admin' || u.role === 'secretary');
+function visibleBoardIds(u) { return !u || isStaff(u) ? boardsList().map(b => b.id) : (u.memberships || []).map(m => m.boardId); }
+const canSeeBoard = (u, boardId) => visibleBoardIds(u).includes(boardId == null ? boardsList()[0]?.id : boardId);
+const visibleMeeting = m => canSeeBoard(currentUser, m.boardId);
+const visibleArchive = rec => canSeeBoard(currentUser, rec.boardId);
+const boardBadge = id => { const b = boardOf(id); return b ? `<span class="tag t-mem" style="margin-left:6px;">${escH(b.name)}</span>` : ''; };
 function permsFor(u) {
-  const p = Object.assign({}, (S?.rolePerms || {})[u.role] || {});
+  let p = Object.assign({}, (S?.rolePerms || {})[u.role] || {});
+  const b = activeBoardObj();
+  if (!isStaff(u) && b) {                       // what you can do depends on your role ON THIS MEETING'S board
+    const m = membershipOn(u, b.id);
+    p = m ? Object.assign({}, (S.rolePerms || {})[m.role] || {}) : { member: true };   // not on this board: only a "not your meeting" notice
+  }
   if (actingChairUser() && actingChairUser().id === u.id) p.president = true;   // acting chair gets the chair's controls
   return p;
 }
@@ -1292,16 +1337,28 @@ async function callAction(action, payload = {}) {       // like dispatch(), but 
     return await r.json();
   } catch (e) { return { ok: false, error: 'Server not reachable' }; }
 }
-function fillSeatSelects() {
-  const n = seatCountN(), lab = seatLabelStr();
-  ['mu-district', 'edit-user-district'].forEach(id => {
-    const sel = document.getElementById(id); if (!sel) return;
-    const keep = sel.value;
-    sel.innerHTML = `<option value="">— No seat assigned —</option>` + Array.from({length: n}, (_, i) => `<option value="${i+1}">${lab} ${i+1}</option>`).join('');
-    sel.value = keep;
-  });
-  document.querySelectorAll('.seat-field-label').forEach(el => el.textContent = lab + ' Seat');
-  document.querySelectorAll('.seat-th-label').forEach(el => el.textContent = lab);
+function fillSeatSelects() { /* seat pickers are per board now: see renderMembershipEditor */ }
+function renderMembershipEditor(elId, user) {
+  const el = document.getElementById(elId); if (!el) return;
+  const bl = boardsList();
+  el.innerHTML = bl.map(b => {
+    const m = user ? membershipOn(user, b.id) : null;
+    const seats = Array.from({length: b.seatCount}, (_, i) => `<option value="${i+1}" ${m && m.seat === i+1 ? 'selected' : ''}>${escH(b.seatLabel)} ${i+1}</option>`).join('');
+    return `<div data-board="${b.id}" style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;">
+      <label style="display:flex;align-items:center;gap:6px;min-width:170px;font-size:13px;cursor:pointer;"><input type="checkbox" class="mb-on" ${m ? 'checked' : ''}/> ${escH(b.name)}</label>
+      <select class="field mb-seat" style="width:auto;padding:4px 6px;font-size:12px;"><option value="">no seat</option>${seats}</select>
+      <select class="field mb-role" style="width:auto;padding:4px 6px;font-size:12px;"><option value="member" ${!m || m.role === 'member' ? 'selected' : ''}>Member</option><option value="president" ${m && m.role === 'president' ? 'selected' : ''}>President / Chair</option></select></div>`;
+  }).join('') || '<div style="font-size:12px;color:var(--c-gray);">No boards yet.</div>';
+}
+function readMemberships(elId) {
+  const el = document.getElementById(elId); if (!el) return [];
+  return [...el.querySelectorAll('[data-board]')].filter(r => r.querySelector('.mb-on').checked).map(r => ({
+    boardId: parseInt(r.dataset.board), seat: r.querySelector('.mb-seat').value ? parseInt(r.querySelector('.mb-seat').value) : null, role: r.querySelector('.mb-role').value }));
+}
+// who was on the board for an archived meeting (new records carry a member list; older ones only the user list)
+function roster(rec){
+  if(rec.members&&rec.members.length) return rec.members;
+  return (rec.users||[]).filter(u=>['president','secretary','member'].includes(u.role));
 }
 function downloadPdf(kind, id) {
   const url = kind === 'archive' ? `${API}/api/pdf/archive/${id}` : `${API}/api/pdf/live${id ? '/' + id : ''}`;
@@ -1382,7 +1439,7 @@ function renderLoginScreen() {
     d.className = 'name-btn' + (String(u.id) === selId ? ' sel' : '');
     d.dataset.id = u.id;
     const rc = {president:'rp-pres',secretary:'rp-sec',member:'rp-mem',admin:'rp-admin'}[u.role]||'rp-mem';
-    const distLabel = u.district ? `<span style="font-size:10px;color:var(--c-accent);margin-left:4px;">${seatLabelStr()} ${u.district}</span>` : '';
+    const distLabel = seatOf(u) ? `<span style="font-size:10px;color:var(--c-accent);margin-left:4px;">${seatLabelStr()} ${seatOf(u)}</span>` : '';
     d.innerHTML = `<div class="nb-avatar">${u.avatar}</div><div><div class="nb-name">${u.name}${distLabel}</div><div class="nb-role">${roleLabel(u.role)}</div></div><span class="role-pill ${rc}">${roleLabel(u.role)}</span>`;
     d.onclick = () => { document.querySelectorAll('.name-btn').forEach(x=>x.classList.remove('sel')); d.classList.add('sel'); document.getElementById('btn-enter').disabled=false; };
     list.appendChild(d);
@@ -1458,7 +1515,7 @@ function renderSidebarInfo() {
   const m = activeMeeting(), item = currentItem(), el = document.getElementById('sidebar-info');
   if (!el) return;
   el.innerHTML = m
-    ? `<div class="smi-live">${m.title}</div><div>Item: ${item?item.title:'—'}</div><div>Phase: ${phaseLabel(S.session.phase)}</div><div>Chair: ${chairUserObj()?chairUserObj().name:'—'}${S.session.actingChairSeat?' (acting)':''}</div>`
+    ? `<div class="smi-live">${m.title}</div><div>Board: ${escH(activeBoardObj()?activeBoardObj().name:'—')}</div><div>Item: ${item?item.title:'—'}</div><div>Phase: ${phaseLabel(S.session.phase)}</div><div>Chair: ${chairUserObj()?chairUserObj().name:'—'}${S.session.actingChairSeat?' (acting)':''}</div>`
     : '<div>No active meeting</div>';
 }
 
@@ -1472,7 +1529,7 @@ function renderStatusBar() {
   const pill=document.getElementById('sb-pill');
   if(pill){pill.className='sb-pill '+(live?'pill-live':'pill-idle');pill.textContent=live?'Live':'Idle';}
   const si=document.getElementById('sb-item'); if(si) si.textContent=item?item.title:'None';
-  const sm=document.getElementById('sb-meeting'); if(sm) sm.textContent=m?m.title:'—';
+  const sm=document.getElementById('sb-meeting'); if(sm) sm.textContent=m?(m.title+(activeBoardObj()&&!m.title.includes(activeBoardObj().name)?' · '+activeBoardObj().name:'')):'—';
   const sp=document.getElementById('sb-phase'); if(sp) sp.textContent=phaseLabel(ses.phase);
 }
 
@@ -1482,15 +1539,15 @@ function renderStatusBar() {
 function renderDashboard() {
   if (!S) return;
   const m=activeMeeting(), ses=S.session;
-  document.getElementById('dash-sub').textContent = m?m.title:'No active meeting';
+  document.getElementById('dash-sub').textContent = m?(m.title+(activeBoardObj()?' · '+activeBoardObj().name:'')):'No active meeting';
   const pending=S.speakers.filter(sp=>sp.status==='pending').length;
   const done=m?m.agenda.filter(a=>a.status==='done').length:0;
   const total=m?m.agenda.length:0;
   document.getElementById('dash-stats').innerHTML=`
     <div class="stat-box"><div class="stat-label">Items Done</div><div class="stat-val">${done}/${total}</div></div>
     <div class="stat-box" style="border-left-color:var(--c-green2)"><div class="stat-label">Speakers Waiting</div><div class="stat-val" style="color:var(--c-green);">${pending}</div></div>
-    <div class="stat-box" style="border-left-color:#6c63ff"><div class="stat-label">Members</div><div class="stat-val">${S.users.filter(u=>u.role==='member'||u.role==='president').length}</div></div>
-    <div class="stat-box" style="border-left-color:var(--c-red2)"><div class="stat-label">Archived</div><div class="stat-val">${S.archive.length}</div></div>`;
+    <div class="stat-box" style="border-left-color:#6c63ff"><div class="stat-label">Members</div><div class="stat-val">${voterUsers().length}</div></div>
+    <div class="stat-box" style="border-left-color:var(--c-red2)"><div class="stat-label">Archived</div><div class="stat-val">${S.archive.filter(visibleArchive).length}</div></div>`;
   const ami=document.getElementById('dash-meeting-info');
   ami.innerHTML = m
     ? `<div style="font-family:var(--font-display);font-size:17px;font-weight:700;margin-bottom:6px;">${m.title}</div>
@@ -1511,13 +1568,13 @@ function renderDashboard() {
 function renderMeetingsList() {
   if (!S) return;
   const list=document.getElementById('meetings-list'); list.innerHTML='';
-  S.meetings.forEach(m => {
+  S.meetings.filter(visibleMeeting).forEach(m => {
     const r=document.createElement('div');
     r.className='meeting-row'+(m.id===selectedMeetingId?' mr-active':'');
     const d=new Date(m.date+'T00:00'), mo=d.toLocaleString('default',{month:'short'}), dy=d.getDate();
     const stc={active:'mst-active',scheduled:'mst-scheduled',completed:'mst-completed'}[m.status]||'mst-scheduled';
     r.innerHTML=`<div class="mr-date">${mo}<br>${dy}</div>
-      <div class="mr-info"><div class="mr-title">${m.title}</div><div class="mr-meta">🕐 ${m.time} · ${m.agenda.length} items · ${m.location||'Council Chambers'}</div></div>
+      <div class="mr-info"><div class="mr-title">${m.title}${boardBadge(m.boardId)}</div><div class="mr-meta">🕐 ${m.time} · ${m.agenda.length} items · ${m.location||'Council Chambers'}</div></div>
       <span class="mr-status ${stc}">${m.status}</span>`;
     r.onclick=()=>{ selectedMeetingId=m.id; renderMeetingsList(); renderMeetingDetail(); };
     list.appendChild(r);
@@ -1571,7 +1628,7 @@ function activateItem(meetingId, itemId) {
 }
 function openImportModal() {
   const sel=document.getElementById('import-meeting-sel');
-  sel.innerHTML=S.meetings.map(m=>`<option value="${m.id}">${m.title}</option>`).join('');
+  sel.innerHTML=S.meetings.filter(visibleMeeting).map(m=>`<option value="${m.id}">${m.title}</option>`).join('');
   openModal('modal-import');
 }
 function handleImportFile(e) {
@@ -1601,10 +1658,15 @@ function importAgenda() {
   closeModal('modal-import');
   toast(items.length+' items imported','success');
 }
+function openNewMeeting() {
+  const sel=document.getElementById('nm-board');
+  sel.innerHTML=boardsList().filter(b=>canSeeBoard(currentUser,b.id)).map(b=>`<option value="${b.id}">${escH(b.name)}</option>`).join('');
+  openModal('modal-new-meeting');
+}
 function createMeeting() {
   const title=document.getElementById('nm-title').value.trim();
   if(!title){alert('Enter a title.');return;}
-  dispatch('CREATE_MEETING',{title,date:document.getElementById('nm-date').value,time:document.getElementById('nm-time').value,location:document.getElementById('nm-location').value,notes:''});
+  dispatch('CREATE_MEETING',{boardId:parseInt(document.getElementById('nm-board').value)||null,title,date:document.getElementById('nm-date').value,time:document.getElementById('nm-time').value,location:document.getElementById('nm-location').value,notes:''});
   closeModal('modal-new-meeting');
   toast('Meeting created','success');
 }
@@ -2100,11 +2162,12 @@ function renderMemberView() {
   const area=document.getElementById('mem-action'); if(!area) return;
   if(!item){area.innerHTML='<div class="idle-msg"><div class="idle-icon">⏳</div><div>Waiting for the next agenda item.</div></div>';return;}
   const isSec=u.role==='secretary'||u.role==='admin';
+  if(!isSec&&activeBoardObj()&&!myMembership(u)){area.innerHTML=`<div class="idle-msg"><div class="idle-icon">🔒</div><div>This meeting belongs to <strong>${escH(activeBoardObj().name)}</strong>. You are not a member of that board.</div></div>`;return;}
 
   if(ses.phase==='motion'){
     if(isSec){area.innerHTML='<div class="mem-card"><div class="mem-card-title">Motion in Progress</div><div style="font-size:13px;color:var(--c-gray);">Council members are entering motions on their devices.</div></div>';return;}
     const alreadyMade=ses.motion.madeBy?.id===u.id, alreadySecond=ses.motion.secondBy?.id===u.id;
-    const chairBlocked=isChairUser(u)&&!S.settings.chairCanMove;
+    const chairBlocked=isChairUser(u)&&!boardChairCanMove();
     if(chairBlocked&&!alreadyMade&&!alreadySecond){area.innerHTML=`<div class="mem-card"><div class="mem-card-title">You are presiding</div><div style="font-size:13px;color:var(--c-gray);">The chair does not make or second motions. Use President Controls to run the item.</div></div>`;return;}
     const canMake=!ses.motion.madeBy, canSecond=ses.motion.madeBy&&!ses.motion.secondBy&&ses.motion.madeBy.id!==u.id;
     if(alreadyMade&&!alreadySecond)
@@ -2156,6 +2219,7 @@ function renderMemberView() {
 function renderMemberAgenda() {
   const m=activeMeeting(), list=document.getElementById('member-agenda-list'); if(!list) return;
   if(!m){list.innerHTML='<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-title">No Active Meeting</div></div>';return;}
+  if(!visibleMeeting(m)){list.innerHTML='<div class="empty-state"><div class="empty-icon">🔒</div><div class="empty-title">Not your board\'s meeting</div></div>';return;}
   list.innerHTML='';
   m.agenda.forEach((item,i)=>{
     const isLive=item.id===S.session.currentAgendaItemId;
@@ -2300,9 +2364,10 @@ function archiveMeeting() {
 function renderArchive() {
   if(!S) return;
   const list=document.getElementById('archive-list'); if(!list) return;
-  if(!S.archive.length){list.innerHTML='<div class="empty-state"><div class="empty-icon">📁</div><div class="empty-title">No Archived Meetings</div></div>';return;}
-  list.innerHTML=S.archive.slice().reverse().map(rec=>`<div class="archive-item">
-    <div class="ai-hdr"><div class="ai-title">${rec.title}</div><div class="ai-date">Archived: ${rec.archivedAt}</div></div>
+  const arch=S.archive.filter(visibleArchive);
+  if(!arch.length){list.innerHTML='<div class="empty-state"><div class="empty-icon">📁</div><div class="empty-title">No Archived Meetings</div></div>';return;}
+  list.innerHTML=arch.slice().reverse().map(rec=>`<div class="archive-item">
+    <div class="ai-hdr"><div class="ai-title">${rec.title}${boardBadge(rec.boardId)}</div><div class="ai-date">Archived: ${rec.archivedAt}</div></div>
     <details><summary style="cursor:pointer;font-size:13px;color:var(--c-gray);padding:4px 0;">📋 ${rec.agenda.length} agenda items ▼</summary>
       <div style="margin-top:10px;">
         ${rec.agenda.map(a=>`<div style="padding:8px 0;border-bottom:1px solid var(--c-gray3);">
@@ -2353,19 +2418,20 @@ function buildMinutesTxt(rec, filename) {
   // ── Header ──────────────────────────────────────────────────────
   txt+=LINE60+'\n';
   txt+=`OFFICIAL MINUTES\n`;
+  if(rec.boardName) txt+=`${rec.boardName}\n`;
   txt+=`${rec.title}\n`;
   txt+=`Date: ${rec.date}`;
   if(rec.time) txt+=`  ·  Time: ${rec.time}`;
   txt+=`\nLocation: ${rec.location||'Council Chambers'}\n`;
+  if(rec.rule) txt+=`Vote needed to pass: ${rec.rule}\n`;
   txt+=`Prepared: ${rec.archivedAt}\n`;
   txt+=LINE60+'\n\n';
 
   // ── Members present ─────────────────────────────────────────────
-  if(rec.users&&rec.users.length){
+  if(roster(rec).length){
     txt+=`MEMBERS PRESENT\n${LINE40}\n`;
-    const councillors=(rec.users||[]).filter(u=>['president','secretary','member'].includes(u.role));
-    councillors.forEach(u=>{
-      txt+=`  ${pad(u.name,28)} ${u.role==='president'?'Council President':u.role==='secretary'?'Council Secretary':'Council Member'}\n`;
+    roster(rec).forEach(u=>{
+      txt+=`  ${pad(u.name,28)} ${u.role==='president'?'President / Chair':u.role==='secretary'?'Secretary':'Member'}\n`;
     });
     txt+='\n';
   }
@@ -2405,10 +2471,9 @@ function buildMinutesTxt(rec, filename) {
         txt+=`\n    VOTE\n    ${LINE30}\n`;
         txt+=`    Outcome: ${vr.passed?'PASSED ✓':'FAILED ✗'}`;
         txt+=`  (${vr.yes} For · ${vr.no} Against · ${vr.abs} Abstain)\n`;
-        if(item.votes&&rec.users){
+        if(item.votes&&roster(rec).length){
           txt+=`\n    Individual Votes:\n`;
-          const councillors=(rec.users||[]).filter(u=>['president','secretary','member'].includes(u.role));
-          councillors.forEach(u=>{
+          roster(rec).filter(u=>u.role!=='secretary').forEach(u=>{
             const v=item.votes[u.id]||item.votes[String(u.id)];
             const vLabel=v==='yes'?'FOR':v==='no'?'AGAINST':v==='abstain'?'ABSTAIN':'(not recorded)';
             txt+=`      ${pad(u.name,26)} ${vLabel}\n`;
@@ -2421,10 +2486,9 @@ function buildMinutesTxt(rec, filename) {
           txt+=`\n    VOTE ON MOTION TO DEFER\n    ${LINE30}\n`;
           txt+=`    Outcome: ${dvr.passed?'PASSED ✓ — Item Deferred':'FAILED ✗ — Deferral Denied'}`;
           txt+=`  (${dvr.yes} For · ${dvr.no} Against · ${dvr.abs} Abstain)\n`;
-          if(item.deferVotes&&rec.users){
+          if(item.deferVotes&&roster(rec).length){
             txt+=`\n    Individual Votes:\n`;
-            const cvotes=(rec.users||[]).filter(u=>['president','secretary','member'].includes(u.role));
-            cvotes.forEach(u=>{
+            roster(rec).filter(u=>u.role!=='secretary').forEach(u=>{
               const v=item.deferVotes[u.id]||item.deferVotes[String(u.id)];
               const vLabel=v==='yes'?'FOR':v==='no'?'AGAINST':v==='abstain'?'ABSTAIN':'(not recorded)';
               txt+=`      ${pad(u.name,26)} ${vLabel}\n`;
@@ -2583,45 +2647,107 @@ function saveSettings(){
 // ══════════════════════════════════════════════
 // SEATS & DEVICES (Admin)
 // ══════════════════════════════════════════════
-let DEV = null;
-function renderSeatsAdmin() {
+let DEV = null, admBoardId = null;
+function admBoard() { return boardOf(admBoardId) || activeBoardObj() || boardsList()[0] || null; }
+function admBoardChanged() { admBoardId = parseInt(document.getElementById('adm-board-sel').value); renderSeatsAdmin(true); }
+function admRuleToUI(r) {
+  r = r || { mode: 'simple' };
+  if (r.mode === 'fraction') {
+    const near = x => Math.abs(r.fraction - x) < 0.002;
+    return { mode: near(2/3) ? 'two_thirds' : near(0.75) ? 'three_fourths' : 'percent', pct: Math.round(r.fraction * 1000) / 10, basis: r.basis || 'cast' };
+  }
+  return { mode: r.mode, count: r.count };
+}
+function admRuleModeChanged() {
+  const m = document.getElementById('adm-rule-mode').value;
+  const ex = document.getElementById('adm-rule-extra');
+  ex.style.display = ['two_thirds', 'three_fourths', 'percent', 'count'].includes(m) ? 'flex' : 'none';
+  document.getElementById('adm-rule-pct-wrap').style.display = m === 'percent' ? 'inline' : 'none';
+  document.getElementById('adm-rule-count-wrap').style.display = m === 'count' ? 'inline' : 'none';
+  document.getElementById('adm-rule-basis').style.display = ['two_thirds', 'three_fourths', 'percent'].includes(m) ? 'inline-block' : 'none';
+}
+function admRuleFromUI() {
+  const m = document.getElementById('adm-rule-mode').value, basis = document.getElementById('adm-rule-basis').value;
+  if (m === 'two_thirds') return { mode: 'fraction', fraction: 2/3, basis };
+  if (m === 'three_fourths') return { mode: 'fraction', fraction: 0.75, basis };
+  if (m === 'percent') return { mode: 'fraction', fraction: parseFloat(document.getElementById('adm-rule-pct').value) / 100, basis };
+  if (m === 'count') return { mode: 'count', count: parseInt(document.getElementById('adm-rule-count').value) };
+  return { mode: m };
+}
+function renderSeatsAdmin(force) {
   if (!S) return;
-  const act = S.session.actingChairSeat, n = seatCountN(), lab = seatLabelStr();
-  const setv = (id, v, force) => { const el = document.getElementById(id); if (el && (force || document.activeElement !== el)) el.value = v; };
-  setv('adm-seat-count', n); setv('adm-seat-label', lab);
-  const cm = document.getElementById('adm-chair-moves'); if (cm && document.activeElement !== cm) cm.checked = !!S.settings.chairCanMove;
-  setv('adm-esp-channel', S.settings.espnowChannel || 1); setv('adm-esp-key', S.settings.espnowKey || '');
-  const th = document.getElementById('seat-th'); if (th) th.textContent = lab;
+  const bl = boardsList();
+  if (!admBoardId || !boardOf(admBoardId)) admBoardId = (activeBoardObj() || bl[0] || {}).id;
+  const board = admBoard(); if (!board) return;
+  const sel = document.getElementById('adm-board-sel');
+  const editing = ['adm-board-name', 'adm-seat-count', 'adm-seat-label', 'adm-rule-pct', 'adm-rule-count', 'adm-new-board'].some(id => document.activeElement && document.activeElement.id === id)
+    || ['adm-rule-mode', 'adm-rule-basis', 'adm-board-sel'].some(id => document.activeElement && document.activeElement.id === id);
+  if (sel && (force || !editing)) {
+    sel.innerHTML = bl.map(b => `<option value="${b.id}" ${b.id === board.id ? 'selected' : ''}>${escH(b.name)}</option>`).join('');
+    const setv = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setv('adm-board-name', board.name); setv('adm-seat-count', board.seatCount); setv('adm-seat-label', board.seatLabel);
+    const ui = admRuleToUI(board.rule);
+    setv('adm-rule-mode', ui.mode); setv('adm-rule-pct', ui.pct || ''); setv('adm-rule-count', ui.count || ''); setv('adm-rule-basis', ui.basis || 'cast');
+    admRuleModeChanged();
+    document.getElementById('adm-chair-moves').checked = !!board.chairCanMove;
+  }
+  const setv2 = (id, v) => { const el = document.getElementById(id); if (el && document.activeElement !== el) el.value = v; };
+  setv2('adm-esp-channel', S.settings.espnowChannel || 1); setv2('adm-esp-key', S.settings.espnowKey || '');
+  document.getElementById('seats-card-title').textContent = board.name + ' — seats';
+  const th = document.getElementById('seat-th'); if (th) th.textContent = board.seatLabel;
   const members = (S.users || []).filter(u => (u.role === 'member' || u.role === 'president') && u.active !== false);
   const tb = document.getElementById('seats-tbody'); if (!tb) return;
-  // don't rebuild the table while a member dropdown is open
   if (tb.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
-  tb.innerHTML = Array.from({length: n}, (_, i) => i + 1).map(seat => {
-    const holder = seatHolder(seat), d = DEV && DEV.seats ? DEV.seats.find(x => x.seat === seat) : null;
+  const isLive = activeBoardObj() && activeBoardObj().id === board.id, act = S.session.actingChairSeat;
+  const holderOf = n => members.find(u => { const m = membershipOn(u, board.id); return m && m.seat === n; }) || null;
+  tb.innerHTML = Array.from({length: board.seatCount}, (_, i) => i + 1).map(seat => {
+    const holder = holderOf(seat), d = DEV && DEV.seats ? DEV.seats.find(x => x.seat === seat) : null;
     const dot = !DEV ? '<span style="color:var(--c-gray)">…</span>' : d && d.online ? '<span style="color:#27ae60;font-weight:700;">● online</span>' : '<span style="color:var(--c-gray);">○ not seen</span>';
-    const opts = `<option value="">— empty —</option>` + members.map(u => `<option value="${u.id}" ${holder && holder.id === u.id ? 'selected' : ''}>${u.name}${u.district && u.district !== seat ? ' (' + lab + ' ' + u.district + ')' : ''}</option>`).join('');
+    const opts = `<option value="">— empty —</option>` + members.map(u => `<option value="${u.id}" ${holder && holder.id === u.id ? 'selected' : ''}>${escH(u.name)}</option>`).join('');
+    const hm = holder ? membershipOn(holder, board.id) : null;
+    const roleCell = holder ? `<select class="field" style="padding:3px 6px;font-size:12px;" onchange="setSeatRole(${holder.id},this.value)"><option value="member" ${hm.role === 'member' ? 'selected' : ''}>Member</option><option value="president" ${hm.role === 'president' ? 'selected' : ''}>President / Chair</option></select>`
+      + (isLive ? (act === seat ? '<div><span class="tag t-mem">👑 acting chair</span></div>' : `<div><a href="#" style="font-size:11px;color:var(--c-accent);" onclick="setActingChair(${seat});return false;">Act as chair</a></div>`) : '') : '';
     return `<tr>
       <td style="font-weight:700;">${seat}</td>
       <td><select class="field" style="padding:4px 6px;font-size:12px;" onchange="assignSeat(${seat},this.value)">${opts}</select></td>
-      <td>${act === seat ? '<span class="tag t-mem">👑 acting</span>' : (holder ? `<button class="btn btn-outline btn-sm" onclick="setActingChair(${seat})">Make chair</button>` : '')}</td>
+      <td>${roleCell}</td>
       <td style="font-size:12px;white-space:nowrap;">${dot}<br><a href="#" style="font-size:11px;color:var(--c-accent);" onclick="openDeviceWizard('voter',${seat});return false;">Set up box</a></td></tr>`;
-  }).join('') + (act ? `<tr><td colspan="4"><button class="btn btn-outline btn-sm" onclick="setActingChair('')">Return chair to the President</button></td></tr>` : '');
+  }).join('') + (isLive && act ? `<tr><td colspan="4"><button class="btn btn-outline btn-sm" onclick="setActingChair('')">Return chair to the President</button></td></tr>` : '');
   renderDevStatus();
 }
+async function setSeatRole(userId, role) {
+  const board = admBoard(), u = S.users.find(x => x.id === userId); if (!u || !board) return;
+  const ms = (u.memberships || []).map(m => m.boardId === board.id ? Object.assign({}, m, { role }) : m);
+  const r = await callAction('SET_MEMBERSHIPS', { userId, memberships: ms });
+  if (!r.ok) toast(r.error || 'Could not change role', 'error');
+}
 async function assignSeat(seat, userId) {
-  const r = await callAction('SET_SEAT', { seat, userId: userId ? parseInt(userId) : null });
+  const r = await callAction('SET_SEAT', { boardId: admBoardId, seat, userId: userId ? parseInt(userId) : null });
   if (!r.ok) toast(r.error || 'Could not assign seat', 'error');
 }
-async function saveSeatSettings() {
+async function saveBoard() {
   const msg = document.getElementById('adm-seat-msg');
-  const r = await callAction('SAVE_SETTINGS', {
-    seatCount: parseInt(document.getElementById('adm-seat-count').value),
-    seatLabel: document.getElementById('adm-seat-label').value,
-    chairCanMove: document.getElementById('adm-chair-moves').checked });
+  const r = await callAction('SAVE_BOARD', { id: admBoardId, name: document.getElementById('adm-board-name').value,
+    seatCount: parseInt(document.getElementById('adm-seat-count').value), seatLabel: document.getElementById('adm-seat-label').value,
+    chairCanMove: document.getElementById('adm-chair-moves').checked, rule: admRuleFromUI() });
   if (!r.ok) { msg.style.color = 'var(--c-red2)'; msg.textContent = r.error || 'Could not save'; return; }
   msg.style.color = 'var(--c-green2)';
   msg.textContent = 'Saved.' + (r.unseated && r.unseated.length ? ' Removed from seats that no longer exist: ' + r.unseated.join(', ') + '.' : '');
   pollDevices();
+}
+async function addBoard() {
+  const el = document.getElementById('adm-new-board'), msg = document.getElementById('adm-seat-msg');
+  const r = await callAction('ADD_BOARD', { name: el.value });
+  if (!r.ok) { msg.style.color = 'var(--c-red2)'; msg.textContent = r.error || 'Could not add'; return; }
+  el.value = ''; admBoardId = r.board.id; msg.style.color = 'var(--c-green2)';
+  msg.textContent = 'Board added. Set its seats and pass rule above, then add people to it under Users.'; renderSeatsAdmin(true);
+}
+async function deleteBoard() {
+  const b = admBoard(); if (!b) return;
+  if (!confirm('Delete the board “' + b.name + '”? Its member list goes with it.')) return;
+  const r = await callAction('DELETE_BOARD', { id: b.id }), msg = document.getElementById('adm-seat-msg');
+  if (!r.ok) { msg.style.color = 'var(--c-red2)'; msg.textContent = r.error || 'Could not delete'; return; }
+  admBoardId = null; renderSeatsAdmin(true);
 }
 async function saveDeviceNet() {
   const r = await callAction('SAVE_SETTINGS', { espnowChannel: parseInt(document.getElementById('adm-esp-channel').value), espnowKey: document.getElementById('adm-esp-key').value });
@@ -2637,7 +2763,7 @@ function renderDevStatus() {
   const on = DEV.seats.filter(x => x.online).length;
   el.innerHTML = `Bridge program: ${DEV.bridgeOnline ? '<strong style="color:#27ae60;">running</strong>' : '<strong style="color:var(--c-red2);">not running</strong> <span style="color:var(--c-gray);font-size:11px;">(start council-espnow on the council computer)</span>'}<br>
     Master box: ${DEV.masterOnline ? '<strong style="color:#27ae60;">connected</strong>' : '<strong style="color:var(--c-gray);">not connected</strong>'}<br>
-    Voter boxes heard: <strong>${on}</strong> of ${DEV.seatCount}<br>
+    Voter boxes heard: <strong>${on}</strong> (up to ${DEV.seatCount} — the largest board)<br>
     Firmware: ${DEV.firmware ? `v${DEV.firmware.version} ready (built ${String(DEV.firmware.built||'').slice(0,10)})` : '<span style="color:var(--c-red2);">not built yet</span> — run <code>./build-firmware.sh</code> once'}`;
 }
 
@@ -2653,8 +2779,10 @@ function wzUpdateCmd() { const c = document.getElementById('wz-cmd'); if (c && S
 function wzRoleChanged() { document.getElementById('wz-seat-row').style.display = document.getElementById('wz-role').value === 'voter' ? '' : 'none'; wzUpdateCmd(); }
 async function openDeviceWizard(role, seat) {
   document.getElementById('wz-role').value = role || 'voter';
-  const sel = document.getElementById('wz-seat'), lab = seatLabelStr();
-  sel.innerHTML = Array.from({length: seatCountN()}, (_, i) => i + 1).map(n => `<option value="${n}">${lab} ${n}${seatHolder(n) ? ' — ' + seatHolder(n).name : ''}</option>`).join('');
+  const sel = document.getElementById('wz-seat'), wb = admBoard();
+  const maxN = Math.max(1, ...boardsList().map(b => b.seatCount));
+  const holderName = n => { const u = wb && (S.users || []).find(x => x.active !== false && (membershipOn(x, wb.id) || {}).seat === n); return u ? ' — ' + u.name : ''; };
+  sel.innerHTML = Array.from({length: maxN}, (_, i) => i + 1).map(n => `<option value="${n}">Seat ${n}${wb && n <= wb.seatCount ? holderName(n) + ' (' + escH(wb.name) + ')' : ''}</option>`).join('');
   if (seat) sel.value = seat;
   document.getElementById('wz-net').textContent = `Channel ${S.settings.espnowChannel || 1}, key “${S.settings.espnowKey}”`;
   document.getElementById('wz-log').textContent = ''; wzBar(0);
@@ -2767,7 +2895,7 @@ async function wzRun(doFlash) {
     document.getElementById('wz-flash').disabled = !(DEV && DEV.firmware);
   }
 }
-function lab_(seat) { return seatLabelStr() + ' ' + seat; }
+function lab_(seat) { return 'Seat ' + seat; }
 async function wzIdentify() { try { if (!WZ.writer) await wzOpenSerial(); await wzSend('ID'); wzLog('The light on that box is blinking for 4 seconds.'); } catch (e) { wzLog('Could not send: ' + e.message); } }
 
 function renderUsersTable(){
@@ -2775,24 +2903,25 @@ function renderUsersTable(){
   const tb=document.getElementById('users-tbody'); if(!tb) return;
   tb.innerHTML=S.users.map(u=>{
     const inactive=u.active===false;
-    const distLabel=u.district?`${seatLabelStr()} ${u.district}`:'—';
+    const distLabel=(u.memberships||[]).map(m=>{const b=boardOf(m.boardId);return b?`${escH(b.name)}${m.seat?' · '+escH(b.seatLabel)+' '+m.seat:''}${m.role==='president'?' 👑':''}`:'';}).filter(Boolean).join('<br>')||(isStaff(u)?'All boards':'—');
     return `<tr style="${inactive?'opacity:.45;':''}">
       <td><div style="display:flex;align-items:center;gap:8px;">
         <div style="width:28px;height:28px;border-radius:50%;background:var(--c-primary2);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--c-accent2);">${u.avatar}</div>
         <div><div style="font-weight:600;">${u.name}</div>${inactive?'<div style="font-size:10px;color:var(--c-red2);font-weight:700;text-transform:uppercase;">Inactive</div>':''}</div>
       </div></td>
       <td><span class="tag ${roleTagClass(u.role)}">${roleLabel(u.role)}</span></td>
-      <td style="font-size:12px;color:${u.district?'var(--c-accent)':'var(--c-gray)'};">${distLabel}</td>
+      <td style="font-size:12px;color:${(u.memberships||[]).length||isStaff(u)?'var(--c-accent)':'var(--c-gray)'};">${distLabel}</td>
       <td><button class="btn btn-outline btn-sm" onclick="openEditUser(${u.id})">✏ Edit</button></td>
     </tr>`;
   }).join('');
 }
-function addUser(){
+function openAddUser(){ renderMembershipEditor('mu-memberships',null); openModal('modal-add-user'); }
+async function addUser(){
   const name=document.getElementById('mu-name').value.trim(); if(!name){alert('Enter a name.');return;}
-  const dist=document.getElementById('mu-district').value;
-  dispatch('ADD_USER',{name,role:document.getElementById('mu-role').value,district:dist?parseInt(dist):null});
+  const role=document.getElementById('mu-role').value, voting=(role==='member'||role==='president');
+  const r=await callAction('ADD_USER',{name,role,memberships:voting?readMemberships('mu-memberships'):[]});
+  if(!r.ok){toast(r.error||'Could not add','error');return;}
   document.getElementById('mu-name').value='';
-  document.getElementById('mu-district').value='';
   closeModal('modal-add-user'); toast('Member added','success');
 }
 
@@ -2848,7 +2977,7 @@ function renderTV(){
   const body=document.getElementById('tv-body'), footerR=document.getElementById('tv-footer-r');
   document.getElementById('tv-org').textContent=S.org.name;
   document.getElementById('tv-seal').textContent=S.org.abbr;
-  document.getElementById('tv-meeting-lbl').textContent=m?m.title:'—';
+  document.getElementById('tv-meeting-lbl').textContent=m?((activeBoardObj()&&!m.title.includes(activeBoardObj().name)?activeBoardObj().name+' · ':'')+m.title):'—';
   document.getElementById('tv-footer-l').textContent=S.org.name;
 
   // Speaker timer mode
@@ -3089,25 +3218,24 @@ function deleteAgendaItemFromEdit() {
 // ══════════════════════════════════════════════
 function openEditUser(id) {
   const u=S.users.find(x=>x.id===id); if(!u) return;
-  fillSeatSelects();
+  renderMembershipEditor('edit-memberships',u);
   document.getElementById('edit-user-id').value=id;
   document.getElementById('edit-user-name').value=u.name;
   document.getElementById('edit-user-role').value=u.role;
-  document.getElementById('edit-user-district').value=u.district||'';
   document.getElementById('edit-district-row').style.display=(u.role==='member'||u.role==='president')?'block':'none';
   document.getElementById('edit-user-active').checked=u.active!==false;
   openModal('modal-edit-user');
 }
-function saveUserEdit() {
+async function saveUserEdit() {
   const id=parseInt(document.getElementById('edit-user-id').value);
   const name=document.getElementById('edit-user-name').value.trim();
   if(!name){alert('Name required.');return;}
-  const distVal=document.getElementById('edit-user-district').value;
-  dispatch('UPDATE_USER',{id,name,
-    role:document.getElementById('edit-user-role').value,
-    district:distVal?parseInt(distVal):null,
+  const role=document.getElementById('edit-user-role').value, voting=(role==='member'||role==='president');
+  const r=await callAction('UPDATE_USER',{id,name,role,
     active:document.getElementById('edit-user-active').checked,
+    memberships:voting?readMemberships('edit-memberships'):[],
   });
+  if(!r.ok){toast(r.error||'Could not save','error');return;}
   closeModal('modal-edit-user');
   toast('Member updated','success');
 }
