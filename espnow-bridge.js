@@ -10,6 +10,11 @@
  *                     HB / READY / "# text"              heartbeat / boot / debug
  *   bridge → master   ST <district> <phase> <flags>      seat status (master broadcasts it)
  *                     AK <district> <seq> <result>       answer to a voter request
+ *                     TM <secLeft> <flags> <max/5>       speaker timer, for the timer box (district 200)
+ *                     TN <text>                          speaker name for the timer box's display
+ *   timer box (district 200) sends type 5 = TIMER COMMAND (a: 1 start 2 stop 3 extend 4 next speaker)
+ *                                       6 = TIMER SET     (a: new remaining time in 5-second units)
+ *   TM flags  1 running · 2 a speaker is up · 4 time is up · 8 warning · 16 extended · 32 more speakers waiting
  *
  * Packet types   1 = VOTE (a: 1 yes, 2 no, 3 abstain)   2 = MOTION/SECOND
  *                 3 = CHAIR COMMAND (a: 1 start next step, 2 close vote)   4 = HELLO
@@ -31,7 +36,8 @@ const BAUD = String(process.env.BAUD || '115200');
 const FIXED_PORT = process.env.SERIAL_PORT || (process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : null);
 let SEAT_COUNT = 5;            // follows the council's setting (/api/seats), any size up to 99
 const PHASES = { idle: 0, motion: 1, public_comment: 2, discussion: 3, voting: 4 };
-const T_VOTE = 1, T_MOTION = 2, T_CMD = 3, T_HELLO = 4;
+const T_VOTE = 1, T_MOTION = 2, T_CMD = 3, T_HELLO = 4, T_TCMD = 5, T_TSET = 6;
+const TIMER_ID = 200;
 const VOTES = { 1: 'yes', 2: 'no', 3: 'abstain' };
 
 const log = (...a) => console.log(new Date().toLocaleTimeString('en-GB'), ...a);
@@ -164,6 +170,28 @@ function statusLine(st, d) {
   return `ST ${d} ${phase} ${flags}`;
 }
 
+// speaker timer → timer box
+let lastTM = { line: '', at: 0 }, lastTN = { line: '', at: 0 };
+async function pushTimer(force) {
+  const r = await httpJson('GET', '/api/timer');
+  const t = r.status === 200 && r.json && r.json.ok ? r.json : null;
+  if (!t) return;
+  const sec = Math.min(65535, Math.max(0, t.secLeft | 0));
+  let flags = 0;
+  if (t.running) flags |= 1;
+  if (t.active) flags |= 2;
+  if (t.active && sec === 0) flags |= 4;
+  if (t.running && sec > 0 && sec <= (t.warnTime || 60)) flags |= 8;
+  if (t.extended) flags |= 16;
+  if (t.waiting > 0) flags |= 32;
+  const tm = `TM ${sec} ${flags} ${Math.min(255, Math.round((t.max || 0) / 5))}`;
+  const text = t.active ? String(t.name).replace(/[^\x20-\x7e]/g, '?').slice(0, 20) : (t.waiting > 0 ? `${t.waiting} waiting` : 'No speaker');
+  const tn = `TN ${text}`;
+  const now = Date.now();
+  if (force || tm !== lastTM.line || now - lastTM.at > 1500) { if (sendLine(tm)) lastTM = { line: tm, at: now }; }
+  if (force || tn !== lastTN.line || now - lastTN.at > 3000) { if (sendLine(tn)) lastTN = { line: tn, at: now }; }
+}
+
 async function pushStatus(force) {
   const st = await getState();
   if (!st) {
@@ -181,6 +209,7 @@ async function pushStatus(force) {
       if (sendLine(line)) lastSent.set(d, { line, at: now });
     }
   }
+  pushTimer(force);
   return st;
 }
 
@@ -235,18 +264,30 @@ async function doChairCmd(d, a) {
   return r.json && r.json.ok ? 0 : 1;
 }
 
+// Timer box: commands go to the server, the answer goes back as an AK for district 200.
+async function doTimerCmd(type, a) {
+  let payload;
+  if (type === T_TSET) payload = { cmd: 'set', seconds: a * 5 };
+  else payload = { cmd: { 1: 'start', 2: 'stop', 3: 'extend', 4: 'next' }[a] };
+  if (!payload.cmd) return 1;
+  const r = await httpJson('POST', '/api/action', { action: 'TIMER_BOX', payload });
+  return r.json && r.json.ok ? (r.json.result | 0) : 1;
+}
+
 // tell the server which devices we can hear, so the Admin page can show green/red dots
 async function reportDevices() {
   const now = Date.now(), seats = {};
   for (let d = 1; d <= SEAT_COUNT; d++) { const t = online.get(d); seats[d] = !!(t && now - t < 10000); }
   const masterUp = fd !== null && now - lastLineAt < 8000;
-  await httpJson('POST', '/api/devices/report', { master: masterUp ? 'connected' : null, seats });
+  const tt = online.get(TIMER_ID);
+  await httpJson('POST', '/api/devices/report', { master: masterUp ? 'connected' : null, seats, timer: !!(tt && now - tt < 10000) });
 }
 
 function markOnline(d) {
   const was = online.get(d);
-  if (was === undefined) log(`district ${d}: device online`);
-  else if (was === 0) log(`district ${d}: device back online`);
+  const nm = d === TIMER_ID ? 'timer box' : `district ${d}`;
+  if (was === undefined) log(`${nm}: device online`);
+  else if (was === 0) log(`${nm}: device back online`);
   online.set(d, Date.now());
 }
 
@@ -263,12 +304,13 @@ async function onRequest(d, type, a, seq) {
     if (type === T_VOTE) result = await doVote(d, a);
     else if (type === T_MOTION) result = await doMotion(d);
     else if (type === T_CMD) result = await doChairCmd(d, a);
+    else if (type === T_TCMD || type === T_TSET) result = await doTimerCmd(type, a);
   } catch (e) { log('request error:', e.message); }
   seen.set(d, { seq, result, at: Date.now() });
   sendLine(`AK ${d} ${seq} ${result}`);
-  const what = type === T_VOTE ? `vote ${VOTES[a] || a}` : type === T_CMD ? (a === 2 ? 'chair: close vote' : 'chair: start') : 'motion/second';
-  log(`district ${d}: ${what} → result ${result}`);
-  pushStatus(true);                                                    // tell every seat right away
+  const what = type === T_TCMD ? `timer: ${['?', 'start', 'stop', 'extend', 'next speaker'][a] || a}` : type === T_TSET ? `timer: set ${a * 5}s` : type === T_VOTE ? `vote ${VOTES[a] || a}` : type === T_CMD ? (a === 2 ? 'chair: close vote' : 'chair: start') : 'motion/second';
+  log(`${d === TIMER_ID ? 'timer box' : 'district ' + d}: ${what} → result ${result}`);
+  pushStatus(true);                                                    // tell every seat (and the timer box) right away
 }
 
 function onLine(line) {
@@ -280,7 +322,7 @@ function onLine(line) {
   const m = /^RX (\d+) (\d+) (\d+) (\d+)$/.exec(line);
   if (!m) return log('? ignoring serial line:', line.slice(0, 60));
   const [d, type, a, seq] = m.slice(1).map(Number);
-  if (d < 1 || d > SEAT_COUNT) return;
+  if (d !== TIMER_ID && (d < 1 || d > SEAT_COUNT)) return;
   onRequest(d, type, a, seq);
 }
 
@@ -291,7 +333,7 @@ setInterval(() => {
   const now = Date.now();
   if (fd !== null && now - lastLineAt > 20000) { log('⚠ master ESP32 silent for 20s (no heartbeat)'); lastLineAt = now; }
   for (const [d, t] of online) {                                       // log device presence changes
-    if (t !== 0 && now - t > 10000) { log(`district ${d}: device offline`); online.set(d, 0); }
+    if (t !== 0 && now - t > 10000) { log(`${d === TIMER_ID ? 'timer box' : 'district ' + d}: device offline`); online.set(d, 0); }
   }
 }, 5000);
 

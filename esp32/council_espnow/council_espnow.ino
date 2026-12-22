@@ -22,14 +22,21 @@
  * After a button press:  1 long = recorded · 3 quick = motion made · 2 medium = seconded ·
  *   4 rapid = refused · 5 rapid = no member in seat · 6 rapid = no answer from master
  *
+ * TIMER box (role=timer): speaker timer for public comment.  I2C LCD (PCF8574 backpack, 20x4 or 16x2) + 5 buttons:
+ *   GPIO 21 SDA, GPIO 22 SCL (LCD)   GPIO 13 optional active buzzer (+ to GPIO, - to GND)
+ *   GPIO 12 START   GPIO 14 STOP   GPIO 27 EXTEND (+ extra time)   GPIO 26 NEXT speaker (hold 1.2 s)
+ *   GPIO 25 OVERRIDE: START = +15 s, STOP = -15 s (hold to repeat), OVERRIDE again = send, NEXT/EXTEND = cancel
+ *   Set up with   CFG role=timer channel=1 key=... lcd=20x4      (lcd=16x2 for a small display)
+ *
  * Board: "ESP32 Dev Module".  Arduino-ESP32 core 2.0.x or 3.x.
  */
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <Preferences.h>
+#include <Wire.h>
 
-#define FW_VERSION "2.0"
+#define FW_VERSION "2.1"
 
 const int BTN_FOR = 12, BTN_AGAINST = 14, BTN_ABSTAIN = 27;
 const int LED_STATUS = 2;
@@ -38,13 +45,16 @@ const int LED_STATUS = 2;
 static Preferences prefs;
 static bool     configured = false;
 static bool     isMaster   = false;
+static bool     isTimer    = false;
+static uint8_t  LCD_COLS = 20, LCD_ROWS = 4;
 static uint8_t  SEAT       = 0;
 static uint8_t  CHANNEL    = 1;
 static char     NET_KEY[32] = "";
 
 // ───────── packet — identical on every box ─────────
 #define PKT_MAGIC 0xC7
-enum : uint8_t { T_VOTE = 1, T_MOTION = 2, T_CMD = 3, T_HELLO = 4, T_STATUS = 10, T_ACK = 11 };
+enum : uint8_t { T_VOTE = 1, T_MOTION = 2, T_CMD = 3, T_HELLO = 4, T_TCMD = 5, T_TSET = 6, T_STATUS = 10, T_ACK = 11, T_TIMER = 12, T_TEXT = 13 };
+#define TIMER_ID 200      // the timer box answers to "seat" 200
 typedef struct __attribute__((packed)) {
   uint8_t  magic, type, district, a, b;
   uint16_t seq;
@@ -67,6 +77,26 @@ static bool valid(const Pkt& p) {
   return x == p.xsum;
 }
 
+// speaker name for the timer box (a different size from Pkt, so voter boxes ignore it)
+typedef struct __attribute__((packed)) {
+  uint8_t  magic, type, district;
+  uint16_t key;
+  char     text[20];
+  uint8_t  xsum;
+} TextPkt;
+static void sealText(TextPkt& t) {
+  t.magic = PKT_MAGIC; t.key = KEY;
+  uint8_t x = 0; const uint8_t* b = (const uint8_t*)&t;
+  for (size_t i = 0; i < sizeof(TextPkt) - 1; i++) x ^= b[i];
+  t.xsum = x;
+}
+static bool validText(const TextPkt& t) {
+  if (t.magic != PKT_MAGIC || t.key != KEY) return false;
+  uint8_t x = 0; const uint8_t* b = (const uint8_t*)&t;
+  for (size_t i = 0; i < sizeof(TextPkt) - 1; i++) x ^= b[i];
+  return x == t.xsum;
+}
+
 enum : uint8_t { V_YES = 1, V_NO = 2, V_ABSTAIN = 3 };
 enum : uint8_t { P_IDLE = 0, P_MOTION = 1, P_PUBLIC = 2, P_DISC = 3, P_VOTING = 4 };
 enum : uint8_t { F_VOTING_OPEN = 1, F_ASSIGNED = 2, F_VOTED = 4, F_MOTION = 8, F_SECOND = 16, F_MY_MOTION = 32, F_CHAIR = 64 };
@@ -84,17 +114,23 @@ static void loadConfig() {
   SEAT    = prefs.getUChar("seat", 0);
   CHANNEL = prefs.getUChar("chan", 1);
   String k = prefs.getString("key", "");
+  String lcd0 = prefs.getString("lcd", "20x4");
   prefs.end();
   strncpy(NET_KEY, k.c_str(), sizeof(NET_KEY) - 1); NET_KEY[sizeof(NET_KEY) - 1] = 0;
+  String lcd = lcd0;
   isMaster = role == "master";
-  configured = (isMaster || (role == "voter" && SEAT >= 1 && SEAT <= 99)) && k.length() >= 3 && CHANNEL >= 1 && CHANNEL <= 13;
+  isTimer  = role == "timer";
+  if (isTimer) SEAT = TIMER_ID;
+  LCD_COLS = lcd.startsWith("16") ? 16 : 20; LCD_ROWS = lcd.endsWith("x2") ? 2 : 4;
+  configured = (isMaster || isTimer || (role == "voter" && SEAT >= 1 && SEAT <= 99)) && k.length() >= 3 && CHANNEL >= 1 && CHANNEL <= 13;
 }
 
 static void printInfo() {
   uint8_t mac[6]; WiFi.macAddress(mac);
   Serial.printf("INFO fw=%s configured=%d role=%s seat=%u channel=%u key=%s mac=%02X:%02X:%02X:%02X:%02X:%02X\n",
-    FW_VERSION, configured ? 1 : 0, !configured ? "none" : (isMaster ? "master" : "voter"), SEAT, CHANNEL, NET_KEY,
+    FW_VERSION, configured ? 1 : 0, !configured ? "none" : (isMaster ? "master" : isTimer ? "timer" : "voter"), isTimer ? 0 : SEAT, CHANNEL, NET_KEY,
     mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  if (isTimer) Serial.printf("INFO-LCD %ux%u\n", LCD_COLS, LCD_ROWS);
 }
 
 // value of "name=" inside a CFG line ("" if absent)
@@ -109,13 +145,15 @@ static String cfgField(const String& line, const char* name) {
 static void doConfig(const String& line) {
   String role = cfgField(line, "role"), key = cfgField(line, "key");
   int seat = cfgField(line, "seat").toInt(), chan = cfgField(line, "channel").toInt();
-  if (role != "master" && role != "voter") { Serial.println("ERR role must be master or voter"); return; }
+  if (role != "master" && role != "voter" && role != "timer") { Serial.println("ERR role must be master, voter or timer"); return; }
+  String lcd = cfgField(line, "lcd"); if (lcd == "") lcd = "20x4";
+  if (lcd != "20x4" && lcd != "16x2") { Serial.println("ERR lcd must be 20x4 or 16x2"); return; }
   if (role == "voter" && (seat < 1 || seat > 99)) { Serial.println("ERR seat must be 1-99"); return; }
   if (chan < 1 || chan > 13) { Serial.println("ERR channel must be 1-13"); return; }
   if (key.length() < 3 || key.length() > 24) { Serial.println("ERR key must be 3-24 characters"); return; }
   prefs.begin("council", false);
   prefs.putString("role", role); prefs.putUChar("seat", role == "voter" ? seat : 0);
-  prefs.putUChar("chan", chan);  prefs.putString("key", key);
+  prefs.putUChar("chan", chan);  prefs.putString("key", key);  prefs.putString("lcd", lcd);
   prefs.end();
   Serial.println("OK CFG saved, restarting");
   Serial.flush(); delay(400);
@@ -181,7 +219,7 @@ static void masterPacket(const uint8_t* data, int len) {
   if (len != (int)sizeof(Pkt)) return;
   Pkt p; memcpy(&p, data, sizeof(p));
   if (!valid(p)) return;
-  if (p.type != T_VOTE && p.type != T_MOTION && p.type != T_CMD && p.type != T_HELLO) return;
+  if (p.type != T_VOTE && p.type != T_MOTION && p.type != T_CMD && p.type != T_HELLO && p.type != T_TCMD && p.type != T_TSET) return;
   portENTER_CRITICAL(&qMux);
   uint8_t next = (qHead + 1) % RQ_SIZE;
   if (next != qTail) { rq[qHead] = p; qHead = next; }
@@ -196,6 +234,16 @@ static void masterLine(const char* line) {
   Pkt p; memset(&p, 0, sizeof(p));
   if (sscanf(line, "ST %u %u %u", &d, &x, &y) == 3)        { p.type = T_STATUS; p.district = d; p.a = x; p.b = y; }
   else if (sscanf(line, "AK %u %u %u", &d, &x, &y) == 3)   { p.type = T_ACK; p.district = d; p.seq = x; p.a = y; }
+  else if (sscanf(line, "TM %u %u %u", &d, &x, &y) == 3)   { p.type = T_TIMER; p.district = TIMER_ID; p.seq = d > 65535 ? 65535 : d; p.a = x; p.b = y > 255 ? 255 : y; }
+  else if (strncmp(line, "TN ", 3) == 0) {                   // speaker name for the timer box's display
+    TextPkt t; memset(&t, 0, sizeof(t));
+    t.type = T_TEXT; t.district = TIMER_ID;
+    strncpy(t.text, line + 3, sizeof(t.text));
+    sealText(t);
+    for (int i = 0; i < 6; i++) { if (esp_now_send(BCAST, (uint8_t*)&t, sizeof(t)) == ESP_OK) break; delay(3); }
+    delay(1); blinkLed();
+    return;
+  }
   else return;
   seal(p);
   for (int i = 0; i < 6; i++) {                              // big councils burst many lines: retry if the radio queue is full
@@ -346,6 +394,201 @@ static void voterLoop() {
   delay(5);
 }
 
+
+// ═════════════════════════ TIMER BOX (I2C LCD + 5 buttons) ═════════════════════════
+const int TB_START = 12, TB_STOP = 14, TB_EXT = 27, TB_NEXT = 26, TB_OVR = 25, BUZZER = 13;
+enum : uint8_t { TF_RUNNING = 1, TF_ACTIVE = 2, TF_EXPIRED = 4, TF_WARN = 8, TF_EXTENDED = 16, TF_MORE = 32 };
+
+// -- minimal HD44780 driver for a PCF8574 "I2C backpack" (no library needed)
+static uint8_t lcdAddr = 0;
+static char lcdShown[4][21];
+static void lcdExp(uint8_t d) { Wire.beginTransmission(lcdAddr); Wire.write(d | 0x08); Wire.endTransmission(); }   // 0x08 = backlight
+static void lcdNibble(uint8_t v, bool rs) { uint8_t d = (v & 0xF0) | (rs ? 1 : 0); lcdExp(d); lcdExp(d | 0x04); delayMicroseconds(2); lcdExp(d); delayMicroseconds(60); }
+static void lcdSend(uint8_t v, bool rs) { lcdNibble(v & 0xF0, rs); lcdNibble((v << 4) & 0xF0, rs); }
+static bool lcdInit() {
+  Wire.begin(21, 22); Wire.setClock(100000);
+  const uint8_t tries[2] = { 0x27, 0x3F };
+  for (uint8_t a : tries) { Wire.beginTransmission(a); if (Wire.endTransmission() == 0) { lcdAddr = a; break; } }
+  if (!lcdAddr) return false;
+  delay(60);
+  lcdNibble(0x30, false); delay(5); lcdNibble(0x30, false); delay(5); lcdNibble(0x30, false); delay(1); lcdNibble(0x20, false);
+  lcdSend(0x28, false); lcdSend(0x0C, false); lcdSend(0x01, false); delay(3); lcdSend(0x06, false);
+  memset(lcdShown, 0, sizeof(lcdShown));
+  return true;
+}
+static void lcdRow(uint8_t row, const char* text) {            // writes a whole row (padded), only if it changed
+  if (!lcdAddr || row >= LCD_ROWS) return;
+  char buf[21]; uint8_t n = 0;
+  while (n < LCD_COLS && text[n]) { buf[n] = text[n]; n++; }
+  while (n < LCD_COLS) buf[n++] = ' ';
+  buf[n] = 0;
+  if (!strcmp(buf, lcdShown[row])) return;
+  strcpy(lcdShown[row], buf);
+  static const uint8_t rowAddr[4] = { 0x00, 0x40, 0x14, 0x54 };
+  lcdSend(0x80 | (rowAddr[row] + 0), false);
+  for (uint8_t i = 0; i < LCD_COLS; i++) lcdSend((uint8_t)buf[i], true);
+}
+
+static volatile uint16_t tmSec = 0;
+static volatile uint8_t  tmFlags = 0, tmMax5 = 0;
+static volatile uint32_t tmLastMs = 0;
+static char     tmName[21] = "";
+static volatile bool tmNameNew = false;
+static bool     ovrMode = false;
+static uint16_t ovrSec = 0;
+static uint32_t ovrLastTouch = 0, msgUntil = 0, buzzOffAt = 0;
+static char     msgText[21] = "";
+
+static void timerPacket(const uint8_t* data, int len) {
+  if (len == (int)sizeof(TextPkt)) {
+    TextPkt t; memcpy(&t, data, sizeof(t));
+    if (!validText(t) || t.type != T_TEXT || t.district != TIMER_ID) return;
+    char tmp[21]; memcpy(tmp, t.text, 20); tmp[20] = 0;
+    for (int i = 0; tmp[i]; i++) if ((uint8_t)tmp[i] < 32 || (uint8_t)tmp[i] > 126) tmp[i] = '?';
+    if (strcmp(tmp, tmName)) { strcpy(tmName, tmp); tmNameNew = true; }
+    return;
+  }
+  if (len != (int)sizeof(Pkt)) return;
+  Pkt p; memcpy(&p, data, sizeof(p));
+  if (!valid(p) || p.district != TIMER_ID) return;
+  if (p.type == T_TIMER) { tmSec = p.seq; tmFlags = p.a; tmMax5 = p.b; tmLastMs = millis(); }
+  else if (p.type == T_ACK) { ackSeq = p.seq; ackResult = p.a; ackNew = true; }
+}
+static void timerRecv(RECV_SIG) { timerPacket(data, len); }
+
+static void showMsg(const char* m) { strncpy(msgText, m, 20); msgText[20] = 0; msgUntil = millis() + 2500; }
+static void beep(uint16_t ms) { digitalWrite(BUZZER, HIGH); buzzOffAt = millis() + ms; }
+static bool timerLive() { return tmLastMs != 0 && millis() - tmLastMs < 6000; }
+static void mmss(char* out, uint16_t sec) { snprintf(out, 8, "%02u:%02u", sec / 60, sec % 60); }
+
+// seconds shown: counts down smoothly between updates while running
+static uint16_t shownSec() {
+  uint16_t s = tmSec;
+  if ((tmFlags & TF_RUNNING) && (tmFlags & TF_ACTIVE)) { uint32_t e = (millis() - tmLastMs) / 1000; if (e > 2) e = 2; s = s > e ? s - e : 0; }
+  return s;
+}
+
+static void timerSend(uint8_t type, uint8_t a, const char* okMsg) {
+  if (!timerLive()) { showMsg("No link to Dais"); return; }
+  uint8_t r = sendReliable(type, a);
+  if (r == R_OK) showMsg(okMsg);
+  else if (r == 5) showMsg("Nothing to do");
+  else if (r == R_NO_REPLY) showMsg("No answer");
+  else showMsg("Refused");
+}
+
+static void timerDraw() {
+  char a[24], b[24], c[24], d[24], t1[8], t2[8];
+  if (ovrMode) {
+    mmss(t1, ovrSec);
+    if (LCD_ROWS >= 4) {
+      lcdRow(0, "OVERRIDE - SET TIME"); snprintf(b, sizeof(b), "      %s", t1); lcdRow(1, b);
+      lcdRow(2, "START +15  STOP -15"); lcdRow(3, "OVR=send  NEXT=quit");
+    } else { snprintf(a, sizeof(a), "SET TIME   %s", t1); lcdRow(0, a); lcdRow(1, "+:ST -:SP OK:OVR"); }
+    return;
+  }
+  if (!timerLive()) {
+    lcdRow(0, "Dais speaker timer"); lcdRow(1, "Waiting for Dais..."); lcdRow(2, ""); lcdRow(3, "");
+    return;
+  }
+  bool active = tmFlags & TF_ACTIVE;
+  uint16_t sec = shownSec();
+  const char* status = !active ? ((tmFlags & TF_MORE) ? "Press START" : "No speaker")
+                     : (tmFlags & TF_EXPIRED) ? "TIME UP!" : (tmFlags & TF_RUNNING) ? ((tmFlags & TF_WARN) ? "RUNNING - WARN" : "RUNNING")
+                     : "PAUSED - START";
+  bool showMsgNow = msgUntil && millis() < msgUntil;
+  lcdRow(0, tmName[0] ? tmName : "-");
+  mmss(t1, sec); mmss(t2, (uint16_t)tmMax5 * 5);
+  if (LCD_ROWS >= 4) {
+    if (active) snprintf(b, sizeof(b), "%s of %s%s", t1, t2, (tmFlags & TF_EXTENDED) ? "  +EXT" : ""); else snprintf(b, sizeof(b), "--:--");
+    lcdRow(1, b);
+    uint8_t n = 0; char bar[21];
+    if (active && tmMax5) { n = (uint8_t)(((uint32_t)sec * LCD_COLS) / ((uint32_t)tmMax5 * 5)); if (n > LCD_COLS) n = LCD_COLS; if (sec > 0 && n == 0) n = 1; }
+    for (uint8_t i = 0; i < LCD_COLS; i++) bar[i] = i < n ? (char)0xFF : '-';
+    bar[LCD_COLS] = 0; lcdRow(2, bar);
+    lcdRow(3, showMsgNow ? msgText : status);
+  } else {
+    if (showMsgNow) snprintf(b, sizeof(b), "%s", msgText);
+    else if (active) snprintf(b, sizeof(b), "%s %s", t1, (tmFlags & TF_EXPIRED) ? "TIME UP" : (tmFlags & TF_RUNNING) ? "RUN" : "PAUSED");
+    else snprintf(b, sizeof(b), "%s", status);
+    lcdRow(1, b);
+  }
+}
+
+struct TBtn { int pin; bool down; uint32_t changedAt, nextRepeat; bool fired; };
+static TBtn tb[5] = { { TB_START, false, 0, 0, false }, { TB_STOP, false, 0, 0, false }, { TB_EXT, false, 0, 0, false }, { TB_NEXT, false, 0, 0, false }, { TB_OVR, false, 0, 0, false } };
+enum { B_START, B_STOP, B_EXT, B_NEXT, B_OVR };
+
+static void ovrAdjust(int delta) {
+  int v = (int)ovrSec + delta; if (v < 0) v = 0; if (v > 1275) v = 1275; ovrSec = (uint16_t)v; ovrLastTouch = millis();
+}
+static void timerPress(int i) {          // button went down
+  if (ovrMode) {
+    ovrLastTouch = millis();
+    if (i == B_START) { ovrAdjust(15); tb[i].nextRepeat = millis() + 500; }
+    else if (i == B_STOP) { ovrAdjust(-15); tb[i].nextRepeat = millis() + 500; }
+    else if (i == B_OVR) { ovrMode = false; timerSend(T_TSET, (uint8_t)(ovrSec / 5), "Time set"); }
+    else { ovrMode = false; showMsg("Cancelled"); }
+    return;
+  }
+  if (i == B_START) timerSend(T_TCMD, 1, "Started");
+  else if (i == B_STOP) timerSend(T_TCMD, 2, "Stopped");
+  else if (i == B_EXT) timerSend(T_TCMD, 3, "Time extended");
+  else if (i == B_OVR) { ovrSec = (uint16_t)((shownSec() / 5) * 5); if (ovrSec > 1275) ovrSec = 1275; ovrMode = true; ovrLastTouch = millis(); }
+  // B_NEXT acts on hold (below) so it cannot be hit by accident
+}
+static void timerButtons() {
+  uint32_t now = millis();
+  for (int i = 0; i < 5; i++) {
+    TBtn& b = tb[i];
+    bool down = digitalRead(b.pin) == LOW;
+    if (down != b.down && now - b.changedAt > 40) {
+      b.down = down; b.changedAt = now; b.fired = false;
+      if (down) timerPress(i);
+      else if (i == B_NEXT && !b.fired && !ovrMode) showMsg("Hold NEXT 1 sec");
+    }
+    if (b.down && ovrMode && (i == B_START || i == B_STOP) && b.nextRepeat && now > b.nextRepeat) { ovrAdjust(i == B_START ? 15 : -15); b.nextRepeat = now + 120; }
+    if (b.down && i == B_NEXT && !ovrMode && !b.fired && now - b.changedAt > HOLD_MS) { b.fired = true; timerSend(T_TCMD, 4, "Next speaker"); }
+  }
+  if (ovrMode && now - ovrLastTouch > 30000) { ovrMode = false; showMsg("Override timed out"); }
+}
+
+static void timerSetup() {
+  for (auto& b : tb) pinMode(b.pin, INPUT_PULLUP);
+  pinMode(BUZZER, OUTPUT); digitalWrite(BUZZER, LOW);
+  bool lcdOk = lcdInit();
+  Serial.println(lcdOk ? "# LCD found" : "# LCD NOT FOUND (check SDA=21 SCL=22, address 0x27 or 0x3F)");
+  if (!radioInit(timerRecv)) { Serial.println("# ESP-NOW init failed, restarting"); delay(1500); ESP.restart(); }
+  seqCounter = (uint16_t)esp_random();
+  lcdRow(0, "Dais speaker timer"); lcdRow(1, "Starting...");
+  Serial.printf("# timer box ready, channel %u\n", CHANNEL);
+}
+
+static void timerLoop() {
+  serialPump(nullptr);
+  if (identifyBlink()) { if (lcdAddr) lcdRow(0, "** THIS BOX **"); delay(5); return; }
+  timerButtons();
+  // buzzer: short beep at the warning, long at time-up
+  static uint8_t lastFlags = 0;
+  uint8_t f = tmFlags;
+  if ((f & TF_WARN) && !(lastFlags & TF_WARN)) beep(150);
+  if ((f & TF_EXPIRED) && !(lastFlags & TF_EXPIRED)) beep(900);
+  lastFlags = f;
+  if (buzzOffAt && millis() > buzzOffAt) { digitalWrite(BUZZER, LOW); buzzOffAt = 0; }
+  static uint32_t lastDraw = 0;
+  if (millis() - lastDraw > 150) { lastDraw = millis(); timerDraw(); }
+  ledWrite(timerLive() ? ((tmFlags & TF_RUNNING) ? (millis() / 250) % 2 : true) : (millis() / 500) % 2);
+  static uint32_t lastHello = 0;
+  if (millis() - lastHello > 3000) {
+    lastHello = millis();
+    Pkt p; memset(&p, 0, sizeof(p));
+    p.type = T_HELLO; p.district = TIMER_ID; p.seq = ++seqCounter;
+    seal(p);
+    esp_now_send(BCAST, (uint8_t*)&p, sizeof(p));
+  }
+  delay(5);
+}
+
 // ═════════════════════════ entry points ═════════════════════════
 void setup() {
   Serial.begin(115200);
@@ -357,7 +600,7 @@ void setup() {
   Serial.println();
   printInfo();
   if (!configured) { Serial.println("# NEEDS SETUP - use Admin > Seats & Devices in the council website"); return; }
-  if (isMaster) masterSetup(); else voterSetup();
+  if (isMaster) masterSetup(); else if (isTimer) timerSetup(); else voterSetup();
 }
 
 void loop() {
@@ -368,5 +611,5 @@ void loop() {
     delay(5);
     return;
   }
-  if (isMaster) masterLoop(); else voterLoop();
+  if (isMaster) masterLoop(); else if (isTimer) timerLoop(); else voterLoop();
 }

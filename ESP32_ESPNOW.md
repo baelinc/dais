@@ -64,6 +64,32 @@ once there is a motion and second → closes public comment); **hold red 1.2 s =
 After a press: 1 long = recorded · 3 quick = motion made · 2 medium = seconded · 4 rapid = refused ·
 5 rapid = no member in seat · 6 rapid = no answer from the master.
 
+## Speaker timer box (public comment)
+
+A fourth kind of box: an ESP32 with a small LCD and five buttons that sits at the podium or the secretary's desk and runs the public-comment timer. It talks through the same master box, so there is nothing extra to plug into the computer.
+
+**Parts:** ESP32 dev board, one I2C LCD (20×4 or 16×2 with the usual PCF8574 "I2C backpack", address 0x27 or 0x3F, found automatically), 5 push buttons, optional active buzzer.
+
+| Part | Pin |
+|---|---|
+| LCD SDA / SCL / 5 V / GND | GPIO 21 / GPIO 22 / VIN / GND |
+| START button | GPIO 12 to GND |
+| STOP button | GPIO 14 to GND |
+| EXTEND button | GPIO 27 to GND |
+| NEXT speaker button | GPIO 26 to GND |
+| OVERRIDE button | GPIO 25 to GND |
+| Buzzer (optional) | GPIO 13 (+) and GND |
+
+Set it up from **Administration → Boards & Devices → ⏱ Set up the timer box** (choose the LCD size), or type `CFG role=timer channel=1 key=<your key> lcd=20x4`.
+
+**Using it** (the speaker queue is the one on the Public Comment page, so you can mix web and box):
+* **START** begins the clock. If nobody is up yet it loads the next waiting speaker first. **STOP** pauses.
+* **EXTEND** adds the extension time from Settings (default 2 minutes).
+* **NEXT** (hold for 1 second so it can't be hit by accident) marks the speaker done and loads the next one.
+* **OVERRIDE** opens a set-time screen starting at the time now left: **START** adds 15 s, **STOP** takes off 15 s (hold to repeat), **OVERRIDE** again sends it, **NEXT** or **EXTEND** cancels. It also cancels itself after 30 seconds.
+* The screen shows the speaker's name, time left of time allowed, a bar that shrinks, and the status (RUNNING, PAUSED, TIME UP!). Optional buzzer: one short beep at the warning time, one long beep at time-up.
+* The web page has the same override: type `2:30` in the *Set time* box.
+
 ## Secretary: clearing a motion
 **Meeting Floor → 🧹 Clear motion & votes** (on the Motion card and on the Live Vote card). It wipes the motion, second and
 votes so a new motion can be made; the item stays open. Whatever had happened is first saved in the item's **voting

@@ -77,6 +77,10 @@ One Dais server can run any number of **boards**. Each board has its own name, n
 - **Visibility:** admins and the secretary see every board. Everyone else sees only the meetings and archive of boards they belong to. Note: this is a convenience filter in the screen, not security. Sign-in is still "pick your name" with no passwords, so add real accounts and HTTPS before exposing Dais beyond the council room.
 - Existing data upgrades automatically: everything becomes a board called **City Council** with its old seat count, label and members.
 
+## Speaker timer box
+
+The public-comment timer can also be run from an ESP32 box with an LCD and five buttons (start, stop, extend, next speaker, override time). See "Speaker timer box" in `ESP32_ESPNOW.md` for parts, wiring and use.
+
 ## Roles
 
 | Role       | Access |

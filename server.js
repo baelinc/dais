@@ -373,7 +373,7 @@ function json(res, data, code = 200) {
 }
 
 // Live presence reported by the ESP-NOW bridge (memory only)
-const DEVICES = { bridgeAt: 0, master: null, seats: {} };
+const DEVICES = { bridgeAt: 0, master: null, timer: null, seats: {} };
 
 async function handleAPI(req, res, pathname, url) {
   const method = req.method;
@@ -424,12 +424,24 @@ async function handleAPI(req, res, pathname, url) {
     });
   }
 
+  // GET /api/timer — the public-comment speaker timer, for the ESP32 timer box (via the bridge)
+  if (method === 'GET' && pathname === '/api/timer') {
+    const ses = STATE.session, sp = STATE.speakers[ses.currentSpeakerIdx] || null;
+    const waiting = STATE.speakers.filter(x => x.status === 'pending').length;
+    return json(res, {
+      ok: true, active: !!sp, name: sp ? sp.name : '', position: sp ? ses.currentSpeakerIdx + 1 : 0, speakers: STATE.speakers.length, waiting,
+      secLeft: sp ? Math.max(0, ses.speakerSec) : 0, max: sp ? ses.speakerMax : 0, running: !!(sp && ses.speakerRunning),
+      extended: !!(sp && ses.speakerExtended), warnTime: STATE.settings.warnTime, extTime: STATE.settings.extTime,
+    });
+  }
+
   // POST /api/devices/report — the bridge says which boxes it can hear
   if (method === 'POST' && pathname === '/api/devices/report') {
     const b = await readBody(req);
     const now = Date.now();
     DEVICES.bridgeAt = now;
     DEVICES.master = b.master ? { at: now, info: String(b.master).slice(0, 80) } : null;
+    if (b.timer) DEVICES.timer = { at: now };
     if (b.seats && typeof b.seats === 'object') {
       for (const [k, v] of Object.entries(b.seats)) {
         const n = parseInt(k); if (!n) continue;
@@ -454,6 +466,7 @@ async function handleAPI(req, res, pathname, url) {
       bridgeOnline: !!(DEVICES.bridgeAt && now - DEVICES.bridgeAt < 8000),
       masterOnline: !!(DEVICES.master && now - DEVICES.master.at < 8000),
       master: DEVICES.master ? DEVICES.master.info : null,
+      timerOnline: !!(DEVICES.timer && now - DEVICES.timer.at < 15000),
       seatCount: maxSeats(), boards: STATE.boards.map(b => ({ id: b.id, name: b.name, seatCount: b.seatCount, seatLabel: b.seatLabel })),
       channel: STATE.settings.espnowChannel, key: STATE.settings.espnowKey,
       firmware, seats,
@@ -1164,6 +1177,52 @@ function runAction({ action, payload = {} }) {
     case 'START_SPEAKER_TIMER':
       ses.speakerRunning = true;
       return { ok: true };
+
+    // Set the current speaker's remaining time to an exact number of seconds (secretary / timer box "override").
+    case 'OVERRIDE_SPEAKER_TIMER': {
+      const sp = S.speakers[ses.currentSpeakerIdx];
+      if (!sp) return { ok:false, error:'No speaker is up' };
+      const want = Math.round(Number(payload.seconds));
+      if (!isFinite(want) || want < 0 || want > 3600) return { ok:false, error:'Time must be between 0 and 60 minutes' };
+      const delta = want - ses.speakerSec;
+      sp.extendedTime = (sp.extendedTime || 0) + delta;     // keeps "time spoken" arithmetic correct in the record
+      ses.speakerMax = Math.max(1, (ses.speakerMax || 0) + delta);
+      ses.speakerSec = want;
+      if (want === 0) ses.speakerRunning = false;
+      return { ok: true };
+    }
+
+    // Commands from the ESP32 timer box (through the bridge).  result: 0 ok, 5 nothing to do
+    case 'TIMER_BOX': {
+      const cmd = payload.cmd;
+      const nextPending = () => S.speakers.findIndex((sp, i) => i > (ses.currentSpeakerIdx ?? -1) && sp.status === 'pending');
+      const loadSpeaker = i => { const sp = S.speakers[i]; ses.currentSpeakerIdx = i; ses.speakerSec = ses.speakerMax = sp.timeLimit + (sp.donatedTime || 0); ses.speakerRunning = false; ses.speakerExtended = false; };
+      const cur = S.speakers[ses.currentSpeakerIdx];
+      if (cmd === 'start') {
+        if (!cur) { const i = S.speakers.findIndex(sp => sp.status === 'pending'); if (i < 0) return { ok:true, result:5 }; loadSpeaker(i); }
+        if (ses.speakerSec <= 0) return { ok:true, result:5 };
+        if (ses.speakerRunning) return { ok:true, result:5 };
+        ses.speakerRunning = true; return { ok:true, result:0 };
+      }
+      if (cmd === 'stop') { if (!cur || !ses.speakerRunning) return { ok:true, result:5 }; ses.speakerRunning = false; return { ok:true, result:0 }; }
+      if (cmd === 'extend') {
+        if (!cur) return { ok:true, result:5 };
+        const add = S.settings.extTime || 120;
+        ses.speakerSec += add; ses.speakerMax += add; cur.extendedTime = (cur.extendedTime || 0) + add; ses.speakerExtended = true;
+        return { ok:true, result:0 };
+      }
+      if (cmd === 'next') {
+        if (cur) { cur.timeSpoken = cur.timeLimit + (cur.donatedTime || 0) + (cur.extendedTime || 0) - ses.speakerSec; cur.status = 'done'; }
+        const i = nextPending();
+        if (i < 0) { ses.currentSpeakerIdx = null; ses.speakerRunning = false; ses.speakerSec = 0; ses.speakerMax = 0; return { ok:true, result: cur ? 0 : 5 }; }
+        loadSpeaker(i); return { ok:true, result:0 };
+      }
+      if (cmd === 'set') {
+        if (!cur) return { ok:true, result:5 };
+        return runAction({ action: 'OVERRIDE_SPEAKER_TIMER', payload: { seconds: payload.seconds } }).ok === false ? { ok:true, result:1 } : { ok:true, result:0 };
+      }
+      return { ok:false, error:'Unknown timer command' };
+    }
 
     case 'PAUSE_SPEAKER_TIMER':
       ses.speakerRunning = false;

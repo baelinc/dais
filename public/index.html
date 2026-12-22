@@ -772,6 +772,7 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
                 <div class="btn-row">
                   <button class="btn btn-gold btn-sm" onclick="openDeviceWizard('master')">🔌 Set up master box</button>
                   <button class="btn btn-navy btn-sm" onclick="openDeviceWizard('voter')">🗳 Set up a voter box</button>
+                  <button class="btn btn-navy btn-sm" onclick="openDeviceWizard('timer')">⏱ Set up the timer box</button>
                 </div>
                 <div class="divider"></div>
                 <div class="form-row"><label class="form-label">Radio channel (1–13)</label><input class="field" id="adm-esp-channel" type="number" min="1" max="13"/></div>
@@ -936,7 +937,8 @@ details summary{cursor:pointer;list-style:none;}.details summary::-webkit-detail
     <div class="modal-hdr"><span class="modal-title">Set up an ESP32 box</span><button class="modal-close" onclick="closeDeviceWizard()">×</button></div>
     <div class="modal-body">
       <div class="form-row"><label class="form-label">1. What is this box?</label>
-        <select class="field" id="wz-role" onchange="wzRoleChanged()"><option value="voter">Voter box (sits at a seat)</option><option value="master">Master box (plugs into this computer)</option></select></div>
+        <select class="field" id="wz-role" onchange="wzRoleChanged()"><option value="voter">Voter box (sits at a seat)</option><option value="master">Master box (plugs into this computer)</option><option value="timer">Speaker timer box (LCD + buttons)</option></select></div>
+      <div class="form-row" id="wz-lcd-row" style="display:none;"><label class="form-label">2. Which LCD screen?</label><select class="field" id="wz-lcd" onchange="wzUpdateCmd()"><option value="20x4">20 × 4 characters (recommended)</option><option value="16x2">16 × 2 characters</option></select></div>
       <div class="form-row" id="wz-seat-row"><label class="form-label">2. Which seat is it for?</label><select class="field" id="wz-seat" onchange="wzUpdateCmd()"></select></div>
       <div class="form-row"><label class="form-label">Radio channel &amp; key (from Seats &amp; Devices)</label>
         <div style="font-size:12px;color:var(--c-gray);" id="wz-net"></div></div>
@@ -1852,7 +1854,7 @@ function renderCommentTab() {
   // Timer panel
   const tw=document.getElementById('comment-timer');
   if(ses.currentSpeakerIdx!==null&&S.speakers[ses.currentSpeakerIdx])
-    tw.innerHTML=renderTimerHTML(true);
+    keepOverride(tw,()=>{tw.innerHTML=renderTimerHTML(true);});
   else tw.innerHTML='';
 
   // Speaker list
@@ -1900,6 +1902,22 @@ function renderCommentTab() {
   renderPresQueue('comment-pres-queue');
 }
 
+// the timer panel is redrawn every second: keep what the secretary is typing in the "Set time" box
+function keepOverride(el, draw) {
+  const old = el.querySelector('.tm-override'), val = old ? old.value : '', had = old && document.activeElement === old;
+  draw();
+  const now = el.querySelector('.tm-override');
+  if (now && val) now.value = val;
+  if (now && had) { now.focus(); try { now.setSelectionRange(val.length, val.length); } catch (e) {} }
+}
+async function overrideTimer(inp) {
+  const m = /^\s*(\d{1,2})(?::([0-5]?\d))?\s*$/.exec(inp.value);
+  if (!m) { toast('Type the time left as m:ss, for example 2:30', 'error'); return; }
+  const sec = m[2] === undefined ? parseInt(m[1]) * 60 : parseInt(m[1]) * 60 + parseInt(m[2]);
+  const r = await callAction('OVERRIDE_SPEAKER_TIMER', { seconds: sec });
+  if (!r.ok) toast(r.error || 'Could not set the time', 'error'); else inp.value = '';
+}
+
 function renderTimerHTML(withControls) {
   const ses=S.session, sp=S.speakers[ses.currentSpeakerIdx];
   if (!sp) return '';
@@ -1918,6 +1936,7 @@ function renderTimerHTML(withControls) {
     btns=`<div class="btn-row" style="justify-content:center;flex-wrap:wrap;margin-top:8px;">
       ${!ses.speakerRunning?`<button class="btn btn-gold btn-sm" onclick="dispatch('START_SPEAKER_TIMER')">▶ Start</button>`:`<button class="btn btn-ghost btn-sm" onclick="dispatch('PAUSE_SPEAKER_TIMER')">⏸ Pause</button>`}
       ${s<=0?`<button class="btn btn-amber btn-sm" onclick="dispatch('EXTEND_SPEAKER',{seconds:${S.settings.extTime}})">+${S.settings.extTime/60} Min</button>`:''}
+      <span style="display:inline-flex;gap:4px;align-items:center;"><input class="field tm-override" placeholder="m:ss" maxlength="5" style="width:70px;padding:4px 6px;font-size:12px;" onkeydown="if(event.key==='Enter')overrideTimer(this)"/><button class="btn btn-outline btn-sm" onclick="overrideTimer(this.previousElementSibling)">Set time</button></span>
     </div>${confirmBtn?`<div style="margin-top:8px;text-align:center;">${confirmBtn}</div>`:''}`;
   }
   return `<div class="timer-panel">
@@ -2031,7 +2050,7 @@ function renderPresidentPage() {
   const ses=S.session, u=currentUser;
   renderPresQueue('pres-queue');
   const pt=document.getElementById('pres-timer');
-  if(pt) pt.innerHTML=ses.currentSpeakerIdx!==null&&S.speakers[ses.currentSpeakerIdx]?renderTimerHTML(true):'<div class="idle-msg" style="color:var(--c-gray2);">No speaker active.</div>';
+  if(pt) keepOverride(pt,()=>{pt.innerHTML=ses.currentSpeakerIdx!==null&&S.speakers[ses.currentSpeakerIdx]?renderTimerHTML(true):'<div class="idle-msg" style="color:var(--c-gray2);">No speaker active.</div>';});
 
   // Dynamic speaker controls — hide entirely during discussion phase
   const scCard=document.getElementById('pres-speaker-controls')?.closest('.card');
@@ -2763,6 +2782,7 @@ function renderDevStatus() {
   const on = DEV.seats.filter(x => x.online).length;
   el.innerHTML = `Bridge program: ${DEV.bridgeOnline ? '<strong style="color:#27ae60;">running</strong>' : '<strong style="color:var(--c-red2);">not running</strong> <span style="color:var(--c-gray);font-size:11px;">(start council-espnow on the council computer)</span>'}<br>
     Master box: ${DEV.masterOnline ? '<strong style="color:#27ae60;">connected</strong>' : '<strong style="color:var(--c-gray);">not connected</strong>'}<br>
+    Timer box: ${DEV.timerOnline ? '<strong style="color:#27ae60;">online</strong>' : '<strong style="color:var(--c-gray);">not seen</strong>'}<br>
     Voter boxes heard: <strong>${on}</strong> (up to ${DEV.seatCount} — the largest board)<br>
     Firmware: ${DEV.firmware ? `v${DEV.firmware.version} ready (built ${String(DEV.firmware.built||'').slice(0,10)})` : '<span style="color:var(--c-red2);">not built yet</span> — run <code>./build-firmware.sh</code> once'}`;
 }
@@ -2773,10 +2793,11 @@ function wzLog(msg) { const el = document.getElementById('wz-log'); if (!el) ret
 function wzBar(f) { const b = document.getElementById('wz-bar'); if (b) b.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%'; }
 function wzCfgLine() {
   const role = document.getElementById('wz-role').value, seat = document.getElementById('wz-seat').value;
-  return `CFG role=${role}${role === 'voter' ? ' seat=' + seat : ''} channel=${S.settings.espnowChannel || 1} key=${S.settings.espnowKey}`;
+  const lcd = document.getElementById('wz-lcd').value;
+  return `CFG role=${role}${role === 'voter' ? ' seat=' + seat : ''} channel=${S.settings.espnowChannel || 1} key=${S.settings.espnowKey}${role === 'timer' ? ' lcd=' + lcd : ''}`;
 }
 function wzUpdateCmd() { const c = document.getElementById('wz-cmd'); if (c && S) c.textContent = wzCfgLine(); }
-function wzRoleChanged() { document.getElementById('wz-seat-row').style.display = document.getElementById('wz-role').value === 'voter' ? '' : 'none'; wzUpdateCmd(); }
+function wzRoleChanged() { const r = document.getElementById('wz-role').value; document.getElementById('wz-seat-row').style.display = r === 'voter' ? '' : 'none'; document.getElementById('wz-lcd-row').style.display = r === 'timer' ? '' : 'none'; wzUpdateCmd(); }
 async function openDeviceWizard(role, seat) {
   document.getElementById('wz-role').value = role || 'voter';
   const sel = document.getElementById('wz-seat'), wb = admBoard();
@@ -2881,9 +2902,9 @@ async function wzRun(doFlash) {
     if (!info) throw new Error('The box did not come back after restart. Unplug and replug it, then press “Only change the setup” to check.');
     const o = wzParseInfo(info[0]);
     const role = document.getElementById('wz-role').value, seat = document.getElementById('wz-seat').value;
-    const good = o.configured === '1' && o.role === role && (role === 'master' || o.seat === String(seat)) && o.channel === String(S.settings.espnowChannel || 1) && o.key === S.settings.espnowKey;
+    const good = o.configured === '1' && o.role === role && (role === 'master' || role === 'timer' || o.seat === String(seat)) && o.channel === String(S.settings.espnowChannel || 1) && o.key === S.settings.espnowKey;
     if (!good) throw new Error('Box reports a different setup: ' + info[0].trim());
-    wzLog(`✓ Done — ${role === 'master' ? 'master box' : lab_(seat) + ' box'} is set up (firmware ${o.fw}, ${o.mac}).`);
+    wzLog(`✓ Done — ${role === 'master' ? 'master box' : role === 'timer' ? 'timer box' : lab_(seat) + ' box'} is set up (firmware ${o.fw}, ${o.mac}).`);
     toast('Box set up', 'success');
     document.getElementById('wz-done').style.display = 'flex';
   } catch (e) {
